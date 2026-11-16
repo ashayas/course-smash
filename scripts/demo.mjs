@@ -20,6 +20,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { loadTs } from "./lib/load-ts.mjs";
 import { SAMPLES } from "./math/samples.mjs";
 
 const ROOT = new URL("../", import.meta.url).pathname;
@@ -116,6 +117,8 @@ const finished = ["rag-fundamentals", "k8s-pods-workloads", "prompt-engineering-
 if (finished) startCourse("demo-finished", finished, { passed: 99, answered: 0, lastAnswer: now - 20 * DAY });
 // A course the learner asked for themselves, with nothing answered yet, so every math sample is one tap away.
 if (math) {
+  // The drawings are made by the same code the Worker uses when it saves a question.
+  const { drawVisual, parseVisual } = await loadTs("src/schematic.ts");
   const id = "demo-math";
   run("INSERT INTO courses (id, prompt, title, summary, status, owner, catalog_id, icon, created_at) VALUES (?, ?, ?, ?, 'active', NULL, NULL, NULL, ?)",
     id, "Get me ready for algorithm interviews, with the math behind them", "Algorithms and math", "Bounds, recurrences and the linear algebra that goes with them.", now - 3_600_000);
@@ -124,9 +127,11 @@ if (math) {
     `${id}-m0`, id, "Bounds, recurrences and notation", "Read and compare the formulas an algorithms course uses.", JSON.stringify([...new Set(SAMPLES.map((s) => s.concept))]));
   SAMPLES.forEach((sample, i) => {
     const text = math === "raw" ? (sample.raw ?? sample.clean) : sample.clean;
-    const visual = math === "clean" && sample.visual ? JSON.stringify(sample.visual) : null;
-    run("INSERT INTO questions (id, course_id, module_id, round, position, kind, prompt, options, correct_index, reference, concept, visual) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)",
-      `${id}-q${String(i).padStart(2, "0")}`, id, `${id}-m0`, i, sample.kind ?? "mcq", text.prompt, text.options ? JSON.stringify(text.options) : null, text.options ? sample.answer : null, text.reference, sample.concept, visual);
+    const visual = math === "clean" && sample.visual ? parseVisual(sample.visual) : null;
+    const drawn = visual ? drawVisual(visual) : { figure: null, figure_alt: null };
+    run("INSERT INTO questions (id, course_id, module_id, round, position, kind, prompt, options, correct_index, reference, concept, figure, figure_alt, visual) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      `${id}-q${String(i).padStart(2, "0")}`, id, `${id}-m0`, i, sample.kind ?? "mcq", text.prompt, text.options ? JSON.stringify(text.options) : null, text.options ? sample.answer : null, text.reference, sample.concept,
+      drawn.figure, drawn.figure_alt, visual ? JSON.stringify(visual) : null);
   });
 }
 

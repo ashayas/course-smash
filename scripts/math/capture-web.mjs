@@ -78,6 +78,8 @@ await send("Page.enable"); await send("Runtime.enable"); await send("Log.enable"
 await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: scale, mobile: width < 700 });
 await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
 
+/** The reference as a learner would type it: no LaTeX delimiters or commands. */
+const asTyped = (text) => text.replace(/\\[()[\]]/g, "").replace(/\\([a-zA-Z]+)/g, "$1");
 /** A PNG of the question panel, across the full width of the page. */
 async function shot(file) {
   await run("document.fonts.ready.then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))))");
@@ -128,7 +130,7 @@ try {
       const pick = n === wrong ? (key.index + 1) % 4 : key.index;
       await run(`(() => { const input = document.querySelectorAll(".option input")[${pick}]; input.checked = true; input.dispatchEvent(new Event("change", { bubbles: true })); document.querySelector(".stage form").requestSubmit(); })()`);
     } else if (sendShort) {
-      await run(`(() => { document.querySelector("#short").value = ${JSON.stringify(key.answer)}; document.querySelector(".stage form").requestSubmit(); })()`);
+      await run(`(() => { document.querySelector("#short").value = ${JSON.stringify(asTyped(key.answer))}; document.querySelector(".stage form").requestSubmit(); })()`);
     } else { console.log(`${name}: stem only (short answer not sent)`); break; }
     try {
       await until(`!!document.querySelector(".verdict")`, `the verdict of question ${n}`, key.kind === "mcq" ? 20000 : 90000);

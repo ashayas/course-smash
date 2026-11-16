@@ -88,6 +88,7 @@ export const SAMPLES = [
       options: [r`\(O(\log n)\)`, r`\(O(\sqrt{n})\)`, r`\(O(n)\)`, r`\(O(n!)\)`],
       reference: r`The loop stops once i exceeds the square root of \(n\), so it runs \(O(\sqrt{n})\) times.`,
     },
+    explains: "growth",
   },
   {
     id: "basis", type: "LaTeX with no delimiters", concept: "basis", answer: 0,

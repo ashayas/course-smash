@@ -40,11 +40,11 @@ const TABLES = [
   { name: "catalog_questions", texts: ["prompt", "options", "reference"] },
   { name: "questions", texts: ["prompt", "options", "reference", "why"] },
   { name: "recall_questions", texts: ["prompt", "options", "reference", "why"] },
-  { name: "answers", texts: ["feedback"] },
-  { name: "recall_attempts", texts: ["feedback"] },
+  { name: "answers", texts: ["feedback"], extra: ["response"] },
+  { name: "recall_attempts", texts: ["feedback"], extra: ["response"] },
 ];
 const BACKUP = `CREATE TABLE IF NOT EXISTS math_rewrite_backup (
-  table_name TEXT NOT NULL, id TEXT NOT NULL, prompt TEXT, options TEXT, reference TEXT, why TEXT, feedback TEXT, rewritten_at INTEGER NOT NULL,
+  table_name TEXT NOT NULL, id TEXT NOT NULL, prompt TEXT, options TEXT, reference TEXT, why TEXT, feedback TEXT, response TEXT, rewritten_at INTEGER NOT NULL,
   PRIMARY KEY (table_name, id)
 )`;
 const quote = (v) => (v === null || v === undefined ? "NULL" : `'${String(v).replace(/'/g, "''")}'`);
@@ -111,7 +111,7 @@ if (flag("--restore")) {
   for (const row of db.rows("SELECT * FROM math_rewrite_backup ORDER BY table_name, id")) {
     const table = TABLES.find((t) => t.name === row.table_name);
     if (!table) continue;
-    statements.push(`UPDATE ${table.name} SET ${table.texts.map((c) => `${c} = ${quote(row[c])}`).join(", ")} WHERE id = ${quote(row.id)}`);
+    statements.push(`UPDATE ${table.name} SET ${[...table.texts, ...(table.extra ?? [])].map((c) => `${c} = ${quote(row[c])}`).join(", ")} WHERE id = ${quote(row.id)}`);
     statements.push(`DELETE FROM math_rewrite_backup WHERE table_name = ${quote(table.name)} AND id = ${quote(row.id)}`);
     count++;
   }
@@ -122,10 +122,14 @@ if (flag("--restore")) {
 
 const changes = [];
 const totals = {};
+// A multiple-choice answer is stored as the text of the option chosen, so it follows its option.
+const movedOptions = new Map();
+const ANSWERS = { answers: "questions", recall_attempts: "recall_questions" };
 for (const table of tables) {
   totals[table.name] = { rows: 0, changed: 0 };
   const hasKey = table.texts.includes("options");
-  for (const row of db.rows(`SELECT id, ${table.texts.join(", ")}${hasKey ? ", correct_index" : ""} FROM ${table.name} ORDER BY id`)) {
+  const answersOf = ANSWERS[table.name];
+  for (const row of db.rows(`SELECT id, ${table.texts.join(", ")}${hasKey ? ", correct_index" : ", question_id, response"} FROM ${table.name} ORDER BY id`)) {
     totals[table.name].rows++;
     let options = null;
     if (row.options) {
@@ -142,6 +146,15 @@ for (const table of tables) {
       ? { prompt: after.prompt, options: options ? JSON.stringify(after.options) : row.options, reference: after.reference, ...(table.texts.includes("why") ? { why: after.why } : {}) }
       : { feedback: row.feedback == null ? null : after.prompt };
     const changed = table.texts.filter((c) => (next[c] ?? null) !== (row[c] ?? null));
+    if (hasKey && options && changed.includes("options")) movedOptions.set(`${table.name}:${row.id}`, { before: options, after: after.options });
+    if (answersOf) {
+      const moved = movedOptions.get(`${answersOf}:${row.question_id}`);
+      const at = moved ? moved.before.indexOf(row.response) : -1;
+      if (at >= 0 && moved.after[at] !== row.response) {
+        next.response = moved.after[at];
+        changed.push("response");
+      }
+    }
     if (!changed.length) continue;
     // Belt and braces: the same checks normalizeQuestion makes, made again on what would be written.
     const safe = changed.every((c) => sameContent(String(row[c] ?? ""), String(next[c] ?? ""))) && (!options || (after.options.length === options.length && new Set(after.options).size === new Set(options).size));
@@ -150,7 +163,7 @@ for (const table of tables) {
       continue;
     }
     totals[table.name].changed++;
-    changes.push({ table: table.name, id: row.id, correct_index: row.correct_index ?? null, columns: changed, before: Object.fromEntries(changed.map((c) => [c, row[c]])), after: Object.fromEntries(changed.map((c) => [c, next[c]])), all: table.texts, row });
+    changes.push({ table: table.name, id: row.id, correct_index: row.correct_index ?? null, columns: changed, before: Object.fromEntries(changed.map((c) => [c, row[c]])), after: Object.fromEntries(changed.map((c) => [c, next[c]])), all: [...table.texts, ...(table.extra ?? [])], row });
   }
 }
 
@@ -178,7 +191,7 @@ const statements = [BACKUP];
 for (const c of changes) {
   const original = (column) => (c.all.includes(column) ? quote(c.row[column]) : "NULL");
   statements.push(
-    `INSERT OR IGNORE INTO math_rewrite_backup (table_name, id, prompt, options, reference, why, feedback, rewritten_at) VALUES (${quote(c.table)}, ${quote(c.id)}, ${original("prompt")}, ${original("options")}, ${original("reference")}, ${original("why")}, ${original("feedback")}, ${now})`,
+    `INSERT OR IGNORE INTO math_rewrite_backup (table_name, id, prompt, options, reference, why, feedback, response, rewritten_at) VALUES (${quote(c.table)}, ${quote(c.id)}, ${original("prompt")}, ${original("options")}, ${original("reference")}, ${original("why")}, ${original("feedback")}, ${original("response")}, ${now})`,
   );
   // Only if the row still reads as it did a moment ago, so an answer or an edit in between is never overwritten.
   const unchanged = c.columns.map((column) => `${column} IS ${quote(c.row[column])}`).join(" AND ");
