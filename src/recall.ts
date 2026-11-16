@@ -14,6 +14,7 @@ import { type Answer, type BankQuestion, AnswerError, SCORE, answerQuestion, cat
 import { DAY_MS, type Learner, countDay, currentDay, getLearner, localDay, ownerKey, recordAnswer, saveSettings, setRecallSkipped, settingsView, streakView } from "./days";
 import { nearestCourses, storedCloseness } from "./embeddings";
 import { type Grade, first, intervalDays, retrievability, review } from "./fsrs";
+import { explainFigure, optionsOf } from "./schematic";
 
 const PER_COURSE = 4;
 const NEW_SHARE = 0.3; // of a set, when a course in progress has questions waiting
@@ -528,6 +529,7 @@ const findSession = (env: Env, key: string, id: string | null) =>
 const revealAttempt = (row: SetRow, attempt: Attempt) => ({
   question_id: row.id, response: attempt.response, verdict: attempt.verdict, score: attempt.score, confidence: attempt.confidence,
   error_type: attempt.error_type, feedback: attempt.feedback, correct_index: row.correct_index, reference: row.reference, source_url: row.source_url,
+  ...explainFigure({ prompt: row.prompt, options: optionsOf(row.options), correct_index: row.correct_index, reference: row.reference }),
 });
 
 /**

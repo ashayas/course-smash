@@ -169,7 +169,6 @@ export const SAMPLES = [
       options: [r`\( n^2 \)`, r`\( \frac{n(n+1)}{2} \)`, r`\( \frac{n(n-1)}{2} \)`, r`\( 2^n - 1 \)`],
       reference: r`Pairing the first and last terms gives \( \sum_{i=1}^{n} i = \frac{n(n+1)}{2} \), which is \(\Theta(n^2)\).`,
     },
-    explains: "growth",
   },
   {
     id: "matrix", type: "matrix", concept: "matrix multiplication", answer: 2,

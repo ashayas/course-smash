@@ -4,6 +4,7 @@
 import { z } from "zod";
 import { BUILDER_MODEL, FEEDBACK_MODEL, type ClefChoice, decide, graderName, writeJson, writeText } from "./ai";
 import { sanitizeSvg } from "./figure";
+import { drawVisual, explainFigure, optionsOf, parseVisual } from "./schematic";
 import { closenessToMisses, forgetBank, libraryQuestionsLike, markBankChanged, nearestCourses } from "./embeddings";
 import { ICON_GUIDE, IconSchema, type Icon, parseIcon } from "./icon";
 import { DAY_MS, getLearner, localDay, recordAnswer, streakView } from "./days";
@@ -853,6 +854,8 @@ function reveal(question: Question, answer: Answer) {
     correct_index: question.correct_index,
     reference: question.reference,
     source_url: question.source_url,
+    // A drawing that explains the answer, such as growth curves with the right class marked.
+    ...explainFigure({ prompt: question.prompt, options: optionsOf(question.options), correct_index: question.correct_index, reference: question.reference }),
   };
 }
 
