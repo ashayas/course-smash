@@ -12,19 +12,30 @@
 // `--keep-library` starts the learner over but keeps the library in an existing database, with its embeddings,
 // topics and learning paths. The server makes those in the background over its first twenty minutes or so, and
 // the library screens only show topics and paths once it has, so keep a database that has them.
+//
+// `--math clean` adds a course of the learner's own, "Algorithms and math", whose open round is every sample in
+// scripts/math/samples.mjs: formulas, recurrences, matrices and data-built drawings. `--math raw` adds the same
+// questions as a model first wrote them, with plain-text math and no drawings, to compare against.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { SAMPLES } from "./math/samples.mjs";
 
 const ROOT = new URL("../", import.meta.url).pathname;
 const path = process.argv[2];
 if (!path || path.startsWith("--")) {
-  console.error("Usage: node scripts/demo.mjs <database file> [--zone <IANA time zone>] [--keep-library]");
+  console.error("Usage: node scripts/demo.mjs <database file> [--zone <IANA time zone>] [--keep-library] [--math clean|raw]");
   process.exit(1);
 }
 const zoneAt = process.argv.indexOf("--zone");
 const zone = zoneAt > 0 ? process.argv[zoneAt + 1] : Intl.DateTimeFormat().resolvedOptions().timeZone;
+const mathAt = process.argv.indexOf("--math");
+const math = mathAt > 0 ? process.argv[mathAt + 1] : null;
+if (math && math !== "clean" && math !== "raw") {
+  console.error("--math takes clean or raw");
+  process.exit(1);
+}
 
 const file = resolve(path);
 mkdirSync(dirname(file), { recursive: true });
@@ -103,6 +114,22 @@ startCourse("demo-kubernetes", "k8s-architecture", { passed: 3, answered: 2, las
 // so the city has a building with every floor lit.
 const finished = ["rag-fundamentals", "k8s-pods-workloads", "prompt-engineering-basics"].find((id) => all("SELECT 1 FROM catalog_courses WHERE id = ?", id).length);
 if (finished) startCourse("demo-finished", finished, { passed: 99, answered: 0, lastAnswer: now - 20 * DAY });
+// A course the learner asked for themselves, with nothing answered yet, so every math sample is one tap away.
+if (math) {
+  const id = "demo-math";
+  run("INSERT INTO courses (id, prompt, title, summary, status, owner, catalog_id, icon, created_at) VALUES (?, ?, ?, ?, 'active', NULL, NULL, NULL, ?)",
+    id, "Get me ready for algorithm interviews, with the math behind them", "Algorithms and math", "Bounds, recurrences and the linear algebra that goes with them.", now - 3_600_000);
+  run("INSERT INTO events (course_id, message, created_at) VALUES (?, ?, ?)", id, 'Planned "Algorithms and math": 1 module.', now - 3_600_000);
+  run("INSERT INTO modules (id, course_id, position, title, objective, concepts, status, catalog_module_id, importance, mastery_target, max_follow_ups) VALUES (?, ?, 0, ?, ?, ?, 'active', NULL, 'core', 0.7, 2)",
+    `${id}-m0`, id, "Bounds, recurrences and notation", "Read and compare the formulas an algorithms course uses.", JSON.stringify([...new Set(SAMPLES.map((s) => s.concept))]));
+  SAMPLES.forEach((sample, i) => {
+    const text = math === "raw" ? (sample.raw ?? sample.clean) : sample.clean;
+    const visual = math === "clean" && sample.visual ? JSON.stringify(sample.visual) : null;
+    run("INSERT INTO questions (id, course_id, module_id, round, position, kind, prompt, options, correct_index, reference, concept, visual) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)",
+      `${id}-q${String(i).padStart(2, "0")}`, id, `${id}-m0`, i, sample.kind ?? "mcq", text.prompt, text.options ? JSON.stringify(text.options) : null, text.options ? sample.answer : null, text.reference, sample.concept, visual);
+  });
+}
+
 // The library works this out itself once it has embedded enough courses. The demo states one learning path directly.
 run("INSERT OR IGNORE INTO course_prerequisites (course_id, requires_id, created_at) VALUES ('inference-basics', 'llm-api-fundamentals', ?)", now);
 
