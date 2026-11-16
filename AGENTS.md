@@ -26,7 +26,7 @@
     The policy in `public/privacy.html` covers both apps. Update it with either privacy file.
   - Check that each app builds and that its walkthrough passes, in the simulator and in the emulator (commands below).
   - Add a short "Mobile" note to the PR or commit that says how the feature works on a phone, and anything that differs between iOS and Android.
-- Keep the Worker build apart from `ios/` and `android/`. Nothing in `src/` or `public/` may import or link to files under either folder, and no build setting may watch them. The apps read `public/city.js` (and Android reads `public/vendor/katex.min.js`), and those are the only links. Run `npm run check:isolation` after changing `wrangler.jsonc`, the tsconfig files or the build scripts.
+- Keep the Worker build apart from `ios/` and `android/`. Nothing in `src/` or `public/` may import or link to files under either folder, and no build setting may watch them. The apps read `public/city.js` (and Android reads KaTeX from `public/vendor`: `katex.min.js`, `katex.min.css` and `fonts/`), and those are the only links. Run `npm run check:isolation` after changing `wrangler.jsonc`, the tsconfig files or the build scripts.
 - When the repo is connected to Workers Builds (deploy on push), exclude `ios/*` and `android/*` under Build watch paths, so a push that only touches the apps does not rebuild or redeploy the Worker. That setting is in the dashboard (Workers & Pages, `coursesmash`, Settings, Build, Build watch paths), not in `wrangler.jsonc`. Leave the include path as `*`.
 
 ## What's already set up
@@ -65,7 +65,9 @@ Run these with the project's Wrangler through `npx`:
 - Update a secret: `npx wrangler secret put PW`, then enter the value at the prompt. This deploys immediately.
 - Check the connection: `opencode mcp list`
 - Check that `ios/` and `android/` stay out of the Worker build: `npm run check:isolation`
-- Run the tests: `npm test`. They cover the recall schedule, the streak and the recall endpoints on an in-memory SQLite, with no model calls.
+- Run the tests: `npm test`. They cover the recall schedule, the streak and the recall endpoints on an in-memory SQLite, with no model calls, and the math rewrite and the data-built drawings against the samples in `scripts/math/samples.mjs`.
+- Math in a question is LaTeX inside `\( \)` or `\[ \]`, and nothing else. `src/math.ts` rewrites what a model writes into that form when a question is saved. A drawing of an array, a tree, a table, growth curves or a recursion tree is built from data by `src/schematic.ts`, never drawn by a model. `node scripts/demo.mjs data/demo.db --math clean` adds a course with one question of every kind, for trying a change on all three clients.
+- Rewrite the math in questions that are already stored: `node scripts/math/rewrite.mjs <database.db>` is a dry run, `--apply` backs up each row and rewrites it, and `--restore` puts every row back. Never run `--apply` on production without the owner's say-so.
 - Make demo data for local runs, walkthroughs and store screenshots: `node scripts/demo.mjs data/demo.db`, then start the Node server on it (see README, "Check your work").
 - Make the marketing images (store screenshots for both apps, the Play feature graphic, the press kit in `public/press-kit`): `node scripts/marketing/build.mjs --ios ios/build/walkthrough --android android/build/walkthrough`, from walkthrough runs on demo data with `CS_KEY_URL` set (see each app's README). Never take store screenshots from a real account: they would show its username and its real scores.
 
