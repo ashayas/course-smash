@@ -93,6 +93,8 @@ APIs: `GET /api/today`, `POST /api/recall/:id/answer`, `POST /api/recall/:id/ski
 | Today: the day's recall, your streak and what's next | A recall answer |
 | ![Recall done](docs/screenshots/13-recall-done.png) | ![Today after recall](docs/screenshots/14-today-after-recall.png) |
 | Recall done, and when each idea comes back | Today after recall: continue, and what to take next |
+| ![Curricula](docs/screenshots/16-curricula.png) | ![Recalling a curriculum](docs/screenshots/17-today-curriculum.png) |
+| Curricula: pick courses from the tree, save them, and choose what daily recall draws from | Today, drawing from a curriculum |
 
 | | Cloudflare | Docker |
 |---|---|---|
