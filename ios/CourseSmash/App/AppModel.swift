@@ -48,17 +48,18 @@ final class AppModel {
     private var config: AppConfig?
     private var catalog: Catalog?
 
-    init() {
-        api = APIClient(baseURL: AppModel.baseURL)
+    init(api: APIClient = APIClient(baseURL: AppModel.baseURL)) {
+        self.api = api
         today = TodayModel(api: api)
         curricula = CurriculaModel(api: api)
         session = SessionStore(storage: KeychainSessionStorage(), service: WorkerAuthService(api: api))
+        curricula.onChange = { [weak today] in today?.refresh() }
         api.token = { [weak self] in self?.session.token }
         api.onUnauthorized = { [weak self] in self?.signOut() }
     }
 
     /// The Worker to talk to. Debug builds can point at a local `wrangler dev` with CS_API_BASE_URL.
-    private static var baseURL: URL {
+    private nonisolated static var baseURL: URL {
         #if DEBUG
         if let override = ProcessInfo.processInfo.environment["CS_API_BASE_URL"], let url = URL(string: override) { return url }
         #endif
@@ -88,6 +89,7 @@ final class AppModel {
     private func moved() {
         place += 1
         today.abandonStart()
+        curricula.leavePicker()
     }
 
     /// Starts a recall session on a curriculum, on picked courses, or carries on with an unfinished one. It closes to
@@ -97,6 +99,7 @@ final class AppModel {
         guard place == self.place else { return nil }
         switch await today.start("/api/recall/session", body: target, origin: .curricula) {
         case .opened:
+            curricula.leavePicker()
             if path.last != .curricula { path.append(.curricula) }
             return nil
         case .dropped: return nil

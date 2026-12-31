@@ -796,7 +796,7 @@ final class WalkthroughTests: XCTestCase {
         let original = dailyKeys.firstMatch.identifier
         let known = Set(editKeys())
 
-        // The tree: a topic's box ticks all of its courses, and is mixed when only some are ticked.
+        // The tree: a topic's box ticks all of its courses, and a course can be unticked on its own.
         let topics = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'topic-'"))
         let courses = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'pick-' AND identifier != 'pick-courses'"))
         XCTAssertTrue(topics.firstMatch.waitForExistence(timeout: 10), "The picker has no topics")
@@ -809,12 +809,13 @@ final class WalkthroughTests: XCTestCase {
             XCTAssertTrue(waitUntil { self.value(topic) == "Ticked" }, "A topic did not tick")
         }
         for index in 0..<courses.count { XCTAssertEqual(value(courses.element(boundBy: index)), "Ticked", "A topic left a course out") }
-        // Unticking one course of a topic with several leaves its box mixed. A topic with one course is just cleared.
+        // Unticking a course changes its topic's box. The demo topics have one course each, so the box is cleared here.
+        // A topic with several courses, whose box would be mixed, is covered by CurriculaModelTests.
         press(first, "A course")
         XCTAssertTrue(waitUntil { self.value(first) == "Not ticked" })
         let states = (0..<topics.count).map { value(topics.element(boundBy: $0)) }
-        XCTAssertTrue(states.contains("Partly ticked") || states.contains("Not ticked"), "Unticking a course did not change its topic")
-        shot("curricula-picker-mixed")
+        XCTAssertEqual(states.filter { $0 != "Ticked" }.count, 1, "Unticking a course did not change its topic's box")
+        shot("curricula-picker-unticked")
         // Then only that course is left: the topics are cleared, and it is ticked on its own.
         for index in 0..<topics.count {
             let topic = topics.element(boundBy: index)

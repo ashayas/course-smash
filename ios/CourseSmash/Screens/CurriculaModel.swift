@@ -9,6 +9,9 @@ struct RecallTarget: Encodable {
     private enum CodingKeys: String, CodingKey { case curriculumId = "curriculum_id", courseIds = "course_ids", session }
 }
 
+/// A checkbox. Mixed is a topic with some of its courses ticked.
+enum Ticks { case off, mixed, on }
+
 /// A choice being made in the picker, before it is saved.
 struct CurriculumDraft: Equatable {
     var picked: Set<String> = []
@@ -21,6 +24,11 @@ struct CurriculumDraft: Equatable {
     var savedPicked: Set<String> = []
     var savedName = ""
     var savedDaily = false
+    /// What a save that failed had sent. It may have been stored before the answer was lost, so nobody knows what the
+    /// server has: the next save sends these again, even when they are back to what they were.
+    private(set) var unsureName = false
+    private(set) var unsureDaily = false
+    private(set) var unsureCourses: Set<String> = []
 
     init() {}
 
@@ -32,15 +40,31 @@ struct CurriculumDraft: Equatable {
         markSaved()
     }
 
-    var changed: Bool { picked != savedPicked || name != savedName || daily != savedDaily }
+    /// How much of a topic is picked: nothing, some of its courses or all of them.
+    func ticks(_ courses: [String]) -> Ticks {
+        let on = courses.filter(picked.contains).count
+        return on == 0 ? .off : on == courses.count ? .on : .mixed
+    }
+
+    /// A tap on a topic's box. A mixed box ticks the rest, as a mixed checkbox does on the web.
+    mutating func toggle(_ courses: [String]) {
+        if ticks(courses) == .on { picked.subtract(courses) } else { picked.formUnion(courses) }
+    }
+
+    var nameToSend: Bool { name != savedName || unsureName }
+    var dailyToSend: Bool { daily != savedDaily || unsureDaily }
+    /// The courses put in or taken out.
+    var coursesToSend: Set<String> { picked.symmetricDifference(savedPicked).union(unsureCourses) }
+    var changed: Bool { nameToSend || dailyToSend || !coursesToSend.isEmpty }
 
     /// Takes in what the server has now and keeps what was changed here. So a course that joined "All your courses"
     /// since isn't a course taken out, and a choice made on another screen isn't undone.
     mutating func follow(_ entry: CurriculaList.Entry) {
         let now = Set(entry.courseIds)
-        picked = picked.union(now.subtracting(savedPicked)).subtracting(savedPicked.subtracting(now))
-        if name == savedName { name = entry.name ?? "" }
-        if daily == savedDaily { daily = entry.daily }
+        let theirs = now.symmetricDifference(savedPicked).subtracting(unsureCourses)
+        picked = picked.subtracting(theirs).union(theirs.intersection(now))
+        if !nameToSend { name = entry.name ?? "" }
+        if !dailyToSend { daily = entry.daily }
         savedPicked = now
         savedName = entry.name ?? ""
         savedDaily = entry.daily
@@ -50,6 +74,22 @@ struct CurriculumDraft: Equatable {
         savedPicked = picked
         savedName = name
         savedDaily = daily
+        unsureName = false
+        unsureDaily = false
+        unsureCourses = []
+    }
+
+    /// `sent` was sent and the save failed.
+    mutating func markUnsure(_ sent: CurriculumDraft) {
+        unsureName = sent.nameToSend
+        unsureDaily = sent.dailyToSend
+        unsureCourses = sent.coursesToSend
+    }
+
+    /// A course that has been deleted can't stay picked.
+    mutating func keep(only courses: Set<String>) {
+        picked.formIntersection(courses)
+        unsureCourses.formIntersection(courses)
     }
 }
 
@@ -62,7 +102,10 @@ final class CurriculaModel {
     static let nameLimit = 60
 
     private let api: APIClient
+    /// Called when a change has been sent, which can move what daily recall draws from. Today reads itself again.
+    var onChange: @MainActor () -> Void = {}
     private(set) var list: CurriculaList?
+    /// The last read failed. With a list on screen, it is the one from before.
     private(set) var loadError: String?
     /// Saving, deleting or choosing. The controls wait for it.
     private(set) var working = false
@@ -79,6 +122,11 @@ final class CurriculaModel {
     private var version = 0
     /// Goes up on sign-out, after which nothing from the old account is kept.
     private var account = 0
+    /// Goes up whenever the learner goes to another screen (`leavePicker`).
+    private var visit = 0
+    /// Numbers the reads, so one that is overtaken by a later one doesn't replace it.
+    private var reads = 0
+    private var shownRead = 0
 
     init(api: APIClient) {
         self.api = api
@@ -124,16 +172,24 @@ final class CurriculaModel {
 
     func load() async {
         let version = version
+        reads += 1
+        let read = reads
         do {
             let loaded: CurriculaList = try await api.get("/api/curricula")
-            guard version == self.version else { return }
-            // One that was saved on the way to a recall and not touched since is in the list, so the picker starts over.
-            if fresh.id != nil, !fresh.changed { fresh = CurriculumDraft() }
+            guard version == self.version, read > shownRead else { return }
+            shownRead = read
             show(loaded)
         } catch is CancellationError {
         } catch {
-            if list == nil { loadError = message(of: error) }
+            guard version == self.version, read > shownRead else { return }
+            loadError = message(of: error)
         }
+    }
+
+    /// "Try again" after a read that failed.
+    func retry() async {
+        loadError = nil
+        await load()
     }
 
     /// Shows a list and brings the drafts in line with it: a course that is gone can't stay picked.
@@ -150,11 +206,11 @@ final class CurriculaModel {
                 fresh.savedDaily = false
             }
         }
-        fresh.picked.formIntersection(courses)
+        fresh.keep(only: courses)
         for (key, var draft) in edits {
             guard let entry = loaded.entry(key) else { edits[key] = nil; continue }
             draft.follow(entry)
-            draft.picked.formIntersection(courses)
+            draft.keep(only: courses)
             edits[key] = draft.changed ? draft : nil
         }
     }
@@ -190,43 +246,68 @@ final class CurriculaModel {
     @discardableResult
     func save(_ key: String?) async throws -> String? {
         let draft = draft(key)
+        let account = account
+        let visit = visit
         if key == CurriculaList.allKey {
             struct Body: Encodable {
                 let courses: [String: Bool]
                 enum CodingKeys: String, CodingKey { case courses = "recall_courses" }
             }
-            let changed = draft.picked.symmetricDifference(draft.savedPicked)
-            let body = Body(courses: Dictionary(uniqueKeysWithValues: changed.map { ($0, draft.picked.contains($0)) }))
+            let body = Body(courses: Dictionary(uniqueKeysWithValues: draft.coursesToSend.map { ($0, draft.picked.contains($0)) }))
             _ = try await work {
-                let _: LearnerSettings = try await api.send("PUT", "/api/settings", body: body)
-                let list: CurriculaList = try await api.get("/api/curricula")
-                edits[CurriculaList.allKey] = nil
+                let list: CurriculaList = try await noting(draft, key) {
+                    let _: LearnerSettings = try await api.send("PUT", "/api/settings", body: body)
+                    return try await api.get("/api/curricula")
+                }
+                if account == self.account { edits[CurriculaList.allKey] = nil }
                 return list
             }
             return nil
         }
         struct Body: Encodable {
-            let name: String
-            let courseIds: [String]
-            /// Only when it changed, so saving here can't undo a choice made somewhere else.
+            let name: String?
+            let courseIds: [String]?
             let daily: Bool?
             enum CodingKeys: String, CodingKey { case name, courseIds = "course_ids", daily }
         }
-        let body = Body(name: draft.name, courseIds: draft.picked.sorted(), daily: draft.daily == draft.savedDaily ? nil : draft.daily)
+        // A saved one is sent only what changed here, and the server keeps the rest. So a new name can't undo a change
+        // to the courses made somewhere else. With nothing changed it still says whether the curriculum is there.
+        let new = draft.id == nil
+        let body = Body(name: new || draft.nameToSend ? draft.name : nil,
+                        courseIds: new || !draft.coursesToSend.isEmpty ? draft.picked.sorted() : nil,
+                        daily: draft.dailyToSend ? draft.daily : nil)
         var id = draft.id
-        let account = account
         _ = try await work {
-            let saved: SavedCurriculum = try await api.send(draft.id == nil ? "POST" : "PUT", draft.id.map { "/api/curricula/\($0)" } ?? "/api/curricula", body: body)
+            let saved: SavedCurriculum = try await noting(draft, key) {
+                try await api.send(new ? "POST" : "PUT", draft.id.map { "/api/curricula/\($0)" } ?? "/api/curricula", body: body)
+            }
             id = saved.id
+            guard account == self.account else { return saved.list }
             if let key {
                 edits[key] = nil
-            } else if account == self.account {
+            } else if visit == self.visit {
                 fresh.id = saved.id
                 fresh.markSaved()
+            } else {
+                // The learner left while it was saving, so it is done with.
+                startOver()
             }
             return saved.list
         }
         return id
+    }
+
+    /// Sends a draft. If that fails, the draft remembers what it had sent, unless it has been given up meanwhile.
+    private func noting<T>(_ sent: CurriculumDraft, _ key: String?, _ send: () async throws -> T) async throws -> T {
+        let account = account
+        do {
+            return try await send()
+        } catch {
+            if account == self.account {
+                if let key { edits[key]?.markUnsure(sent) } else if sent.id != nil, fresh.id == sent.id { fresh.markUnsure(sent) }
+            }
+            throw error
+        }
     }
 
     /// The new curriculum is stored and done with, so the picker starts over.
@@ -234,11 +315,16 @@ final class CurriculaModel {
         fresh = CurriculumDraft()
     }
 
+    /// The learner went to another screen. A new curriculum that was stored on the way to a recall is in the list, so the
+    /// next pick is another one. A pick that wasn't stored stays.
+    func leavePicker() {
+        visit += 1
+        if fresh.id != nil { startOver() }
+    }
+
     func delete(_ id: String) async throws {
         _ = try await work {
-            let list: CurriculaList = try await api.send("DELETE", "/api/curricula/\(id)")
-            edits[id] = nil
-            return list
+            try await api.send("DELETE", "/api/curricula/\(id)")
         }
     }
 
@@ -247,7 +333,13 @@ final class CurriculaModel {
         guard !working else { throw APIError(message: "Still saving. Try again in a moment.") }
         let account = account
         working = true
-        defer { if account == self.account { working = false } }
+        defer {
+            if account == self.account {
+                working = false
+                // After an error too: the first of two requests may have gone through.
+                onChange()
+            }
+        }
         let loaded = try await change()
         guard account == self.account else { return nil }
         version += 1

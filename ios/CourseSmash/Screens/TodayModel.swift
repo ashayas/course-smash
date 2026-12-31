@@ -31,6 +31,14 @@ final class TodayModel {
     /// Goes up whenever a session closes or one over a course or a curriculum starts. A request sent in an earlier generation
     /// is answered too late to change what is on screen, so its response is dropped.
     private var generation = 0
+    /// Goes up when a request that changes recall has been answered, and when its source changes. A read asked for before
+    /// that may hold what was there before, so it is asked for again rather than shown.
+    private var version = 0
+    /// Goes up on sign-out, after which nothing asked for by the old account is shown.
+    private var account = 0
+    /// Numbers the reads, so one that is overtaken by a later one doesn't replace it.
+    private var reads = 0
+    private var shownRead = 0
     private(set) var stage: Stage = .question
     /// The question on screen. During a verdict this is the one just answered, not the next one.
     private(set) var question: RecallQuestion?
@@ -38,7 +46,7 @@ final class TodayModel {
     private(set) var checking = false
     /// Skipping, adding questions, or bringing recall back for the day.
     private(set) var working = false
-    /// A session has been asked for and hasn't opened yet.
+    /// A session has been asked for, or questions to open one with, and hasn't opened yet.
     private var starting = false
     private(set) var error: String?
     var selected: Int?
@@ -61,6 +69,7 @@ final class TodayModel {
     }
 
     func reset() {
+        account += 1
         generation += 1
         checking = false
         working = false
@@ -79,16 +88,33 @@ final class TodayModel {
     }
 
     func load() async {
-        do {
-            let loaded: Today = try await api.get("/api/today")
-            today = loaded
-            loadError = nil
-            // A session keeps the question it is on. Today always shows the next one.
-            if !inSession { show(loaded.recall.question) }
-        } catch is CancellationError {
-        } catch {
-            if today == nil { loadError = message(of: error) }
+        let account = account
+        while true {
+            let asked = version
+            reads += 1
+            let read = reads
+            do {
+                let loaded: Today = try await api.get("/api/today")
+                guard account == self.account else { return }
+                guard asked == version else { continue }
+                guard read > shownRead else { return }
+                shownRead = read
+                today = loaded
+                loadError = nil
+                // A session keeps the question it is on. Today always shows the next one.
+                if !inSession { show(loaded.recall.question) }
+            } catch is CancellationError {
+            } catch {
+                if account == self.account, today == nil { loadError = message(of: error) }
+            }
+            return
         }
+    }
+
+    /// Recall changed on the Worker, such as what it draws from. Reads on their way are out of date, so it is read again.
+    func refresh() {
+        version += 1
+        Task { await load() }
     }
 
     /// Sends the answer. From Today this is what opens the session.
@@ -106,16 +132,19 @@ final class TodayModel {
         checking = true
         error = nil
         let sent = generation
+        let account = account
         Task {
             do {
                 struct Body: Encodable { let response: String }
                 let answer: RecallAnswer = try await api.send("POST", "/api/recall/\(question.id)/answer", body: Body(response: response))
-                guard sent == generation else { return lateResponse() }
+                guard sent == generation else { return lateResponse(account) }
+                version += 1
                 apply(answer.streak, answer.recall)
                 self.answer = answer
                 stage = .result
             } catch {
-                guard sent == generation else { return }
+                guard sent == generation else { return lateResponse(account) }
+                version += 1
                 self.error = message(of: error)
             }
             checking = false
@@ -135,11 +164,11 @@ final class TodayModel {
     }
 
     /// "5 more questions" and "5 more recall": adds to the set and carries on in the session,
-    /// opening one when the button was on Today. A session over a course or a curriculum sends its id, so the questions come from there.
+    /// opening one when the button was on Today, unless the learner leaves first (`abandonStart`). A session over a course or a curriculum sends its id, so the questions come from there.
     func more() {
         struct Body: Encodable { let session: String }
         let session = sideRecall?.session
-        act("/api/recall/more", body: session.map { Body(session: $0) }) {
+        act("/api/recall/more", body: session.map { Body(session: $0) }, opens: !inSession) {
             if self.recall?.question != nil { self.inSession = true }
             self.advance()
         }
@@ -159,17 +188,20 @@ final class TodayModel {
     }
 
     /// Asks for a session and opens it over the whole screen, unless the learner leaves first (`abandonStart`).
+    /// It takes over from anything still on its way, such as another start or "Skip for today", so a tap is never ignored.
     func start(_ path: String, body: RecallTarget?, origin: Origin) async -> StartOutcome {
-        guard !working, !checking else { return .dropped }
+        guard !inSession else { return .dropped }
         generation += 1
         let sent = generation
+        let account = account
         working = true
         starting = true
         defer { if sent == generation { working = false; starting = false } }
         do {
             let state: RecallState
             if let body { state = try await api.send("POST", path, body: body) } else { state = try await api.send("POST", path) }
-            guard sent == generation else { lateResponse(); return .dropped }
+            guard sent == generation else { lateResponse(account); return .dropped }
+            version += 1
             // Open now, so what the caller does to the path next doesn't count as leaving.
             starting = false
             self.origin = origin
@@ -190,7 +222,8 @@ final class TodayModel {
         } catch is CancellationError {
             return .dropped
         } catch {
-            guard sent == generation else { return .dropped }
+            guard sent == generation else { lateResponse(account); return .dropped }
+            version += 1
             return .failed(error as? APIError ?? .generic)
         }
     }
@@ -254,27 +287,32 @@ final class TodayModel {
 
     /// A response to a session that has since closed. What it changed on the Worker is read again rather than shown,
     /// so another session's question never lands on Today's card.
-    private func lateResponse() {
-        Task { await load() }
+    private func lateResponse(_ account: Int) {
+        if account == self.account { refresh() }
     }
 
-    private func act(_ path: String, body: (any Encodable)? = nil, then: @escaping () -> Void) {
+    private func act(_ path: String, body: (any Encodable)? = nil, opens: Bool = false, then: @escaping () -> Void) {
         guard !working else { return }
         working = true
+        starting = opens
         error = nil
         let sent = generation
+        let account = account
         Task {
             do {
                 let state: RecallState
                 if let body { state = try await api.send("POST", path, body: body) } else { state = try await api.send("POST", path) }
-                guard sent == generation else { return lateResponse() }
+                guard sent == generation else { return lateResponse(account) }
+                version += 1
                 apply(state.streak, state.recall)
                 then()
             } catch {
-                guard sent == generation else { return }
+                guard sent == generation else { return lateResponse(account) }
+                version += 1
                 self.error = message(of: error)
             }
             working = false
+            starting = false
         }
     }
 }

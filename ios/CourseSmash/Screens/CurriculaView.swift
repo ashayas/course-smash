@@ -6,6 +6,7 @@ struct CurriculaView: View {
     @Environment(AppModel.self) private var app
     /// The session being opened, by the entry's key or `carryOnKey`.
     @State private var opening: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let carryOnKey = "carry-on"
 
@@ -14,6 +15,7 @@ struct CurriculaView: View {
         ScrollViewReader { scroll in
             Page(footer: false) {
                 VStack(alignment: .leading, spacing: 14) {
+                    StaleNote(model: model)
                     if let list = model.list {
                         if list.groups.isEmpty { noCourses } else { content(list, model, scroll) }
                     } else {
@@ -26,7 +28,7 @@ struct CurriculaView: View {
             .refreshable { await model.load() }
             .onChange(of: model.listError) { _, error in
                 guard let error else { return }
-                withAnimation { scroll.scrollTo("list-error", anchor: .bottom) }
+                withAnimation(reduceMotion ? nil : .default) { scroll.scrollTo("list-error", anchor: .bottom) }
                 announce(error.message)
             }
         }
@@ -70,7 +72,7 @@ struct CurriculaView: View {
             .accessibilityIdentifier("pick-courses")
         CoursePicker(key: nil, list: list) {
             // The new curriculum is in the list at the top.
-            withAnimation { scroll.scrollTo("top", anchor: .top) }
+            withAnimation(reduceMotion ? nil : .default) { scroll.scrollTo("top", anchor: .top) }
         }
     }
 
@@ -139,7 +141,6 @@ struct CurriculaView: View {
         Task {
             guard let source = await model.choose(entry) else { return }
             announce("Daily recall draws from \(source).")
-            await app.today.load()
         }
     }
 
@@ -166,6 +167,7 @@ struct CurriculumEditView: View {
         let model = app.curricula
         Page(footer: false) {
             VStack(alignment: .leading, spacing: 14) {
+                StaleNote(model: model)
                 if let list = model.list, let entry = list.entry(key) {
                     PickerHead(title: all ? "All your courses" : RichText.plain(entry.label),
                                note: all ? "Daily recall uses these unless you choose a curriculum. New courses join by themselves."
@@ -226,12 +228,9 @@ private struct CoursePicker: View {
 
     private func topic(_ group: CurriculaList.Group, _ draft: CurriculumDraft, _ model: CurriculaModel) -> some View {
         let ids = group.courses.map(\.id)
-        let on = ids.filter(draft.picked.contains).count
-        let state: TickRow.State = on == 0 ? .off : on == ids.count ? .on : .mixed
         return VStack(alignment: .leading, spacing: 8) {
-            // A mixed box ticks the rest, as a mixed checkbox does on the web.
-            TickRow(title: RichText.plain(group.title), detail: plural(ids.count, "course"), state: state, heading: true) {
-                model.change(key) { if state == .on { $0.picked.subtract(ids) } else { $0.picked.formUnion(ids) } }
+            TickRow(title: RichText.plain(group.title), detail: plural(ids.count, "course"), state: draft.ticks(ids), heading: true) {
+                model.change(key) { $0.toggle(ids) }
             }
             .padding(.bottom, 4)
             .accessibilityIdentifier("topic-\(group.title)")
@@ -327,7 +326,6 @@ private struct CoursePicker: View {
                 announce("Saved.")
                 done()
             }
-            await app.today.load()
         }
     }
 
@@ -355,17 +353,15 @@ private struct CoursePicker: View {
                 announce("Deleted.")
                 done()
             }
-            await app.today.load()
         }
     }
 }
 
-/// A checkbox row: a topic, a course, or a choice. Mixed is a topic with some of its courses ticked.
+/// A checkbox row: a topic, a course, or a choice.
 private struct TickRow: View {
-    enum State { case off, mixed, on }
     let title: String
     var detail: String?
-    let state: State
+    let state: Ticks
     var heading = false
     var course: CourseSummary?
     let toggle: () -> Void
@@ -448,6 +444,27 @@ private struct PickerHead: View {
     }
 }
 
+/// Over a list that couldn't be read again: it stays on screen, and this says it may be old.
+private struct StaleNote: View {
+    let model: CurriculaModel
+
+    var body: some View {
+        if let message {
+            VStack(alignment: .leading, spacing: 4) {
+                ErrorText(message: message).accessibilityIdentifier("curricula-stale")
+                Button("Try again") { Task { await model.retry() } }.buttonStyle(LinkButtonStyle()).accessibilityIdentifier("try-again")
+            }
+            // Trying again takes it away first, so a second failure is read out too.
+            .onAppear { announce(message) }
+        }
+    }
+
+    private var message: String? {
+        guard model.list != nil, let error = model.loadError else { return nil }
+        return "This list may be out of date. \(error)"
+    }
+}
+
 /// Before the first list arrives: the loader, or why it didn't.
 private struct CurriculaLoading: View {
     let model: CurriculaModel
@@ -455,7 +472,7 @@ private struct CurriculaLoading: View {
     var body: some View {
         if let error = model.loadError {
             ErrorText(message: error)
-            Button("Try again") { Task { await model.load() } }.buttonStyle(PillButtonStyle()).accessibilityIdentifier("try-again")
+            Button("Try again") { Task { await model.retry() } }.buttonStyle(PillButtonStyle()).accessibilityIdentifier("try-again")
         } else {
             WorkingView(title: "Gathering your courses").padding(22).panel()
         }

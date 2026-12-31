@@ -64,6 +64,7 @@ struct RecallQuestionView: View {
 struct RecallSessionView: View {
     @Environment(AppModel.self) private var app
     @FocusState private var answerFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let model = app.today
@@ -123,12 +124,12 @@ struct RecallSessionView: View {
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: model.stage) { _, stage in
                     // A new question starts at its top, and a verdict comes into view.
-                    if stage == .result { withAnimation { scroll.scrollTo("verdict", anchor: .bottom) } }
+                    if stage == .result { withAnimation(reduceMotion ? nil : .default) { scroll.scrollTo("verdict", anchor: .bottom) } }
                 }
                 .onChange(of: model.error) { _, error in
                     // Under a long question it would land below the fold, and it can say to skip.
                     guard let error else { return }
-                    withAnimation { scroll.scrollTo("answer-error", anchor: .bottom) }
+                    withAnimation(reduceMotion ? nil : .default) { scroll.scrollTo("answer-error", anchor: .bottom) }
                     UIAccessibility.post(notification: .announcement, argument: error)
                 }
                 .onChange(of: question.id) { _, id in scroll.scrollTo(id, anchor: .top) }

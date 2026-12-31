@@ -27,9 +27,9 @@ final class APIClient: @unchecked Sendable {
         return decoder
     }()
 
-    init(baseURL: URL) {
+    /// `configuration` is for the unit tests, which answer the requests themselves.
+    init(baseURL: URL, configuration: URLSessionConfiguration = .ephemeral) {
         self.baseURL = baseURL
-        let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
         configuration.timeoutIntervalForRequest = 240 // the agent can take a few minutes to plan a course
