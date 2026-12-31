@@ -157,7 +157,7 @@ async function api(path, options = {}) {
     throw new Error("Please log in.");
   }
   const data = await response.json().catch(() => ({}));
-  if (!response.ok && !(path.endsWith("/advance") && data.status)) throw new Error(data.error || "Something went wrong. Try again.");
+  if (!response.ok && !(path.endsWith("/advance") && data.status)) throw Object.assign(new Error(data.error || "Something went wrong. Try again."), { data });
   return data;
 }
 
@@ -816,10 +816,11 @@ const thumb = (course, progress, large) => h("div", { class: `thumb${large ? " t
 
 function continueCard(data, token) {
   const next = data.continue;
-  if (!next) return null;
   const { recall, streak } = data;
   const more = recall.status === "done" && recall.more_available
     ? h("button", { class: "button button-ink", type: "button", onclick: (event) => moreRecall(data, token, event.currentTarget) }, "5 more recall") : null;
+  // Every course is complete, so there is only recall to carry on with.
+  if (!next) return more && h("section", { class: "card" }, h("h2", { class: "card-title" }, "Want more today?"), h("p", { class: "muted" }, "Your courses still have ideas to recall."), h("div", { class: "actions" }, more));
   let meter = null;
   if (recall.status === "empty") {
     const fill = h("div", { class: "meter-fill t-yellow" });
@@ -851,6 +852,10 @@ async function renderToday() {
   }
 }
 
+/** What daily recall draws from, on Today. It opens the curriculum screen. */
+const sourceLinkCard = (source) => h("a", { class: "source-link", href: "#/curricula" },
+  h("span", { class: "muted" }, "Recalling from"), h("strong", {}, source.label), h("span", { class: "source-change" }, "Change"));
+
 /**
  * `view.session` is true once the learner has started answering: the stage then shows progress and carries on
  * from question to question. `view.verdict` is the answer just graded.
@@ -865,9 +870,16 @@ function drawToday(data, token, view = {}) {
     ? h("button", { class: "link-button", type: "button", onclick: (event) => skipDay(data, token, false, event.currentTarget) }, "Do it anyway") : null;
   const lead = view.session ? null : recall.status === "empty" ? streak.label : [recall.lead, recall.status !== "ready" && streak.rest_label ? `${streak.rest_label}.` : null].filter(Boolean).join(" ");
   const head = h("header", { class: "course-head" },
-    h("div", {}, h("h1", {}, asking || finished ? "Daily recall" : "Today"), lead ? h("p", {}, lead) : null), restore);
+    h("div", {}, h("h1", {}, asking || finished ? "Daily recall" : "Today"), lead ? h("p", {}, lead) : null),
+    view.session || !data.continue && !data.unfinished && recall.status === "empty" ? null : h("div", { class: "today-actions" }, sourceLinkCard(recall.source), restore));
 
   let main, side;
+  const carryOn = () => {
+    const error = h("p", { class: "error-text", role: "alert", hidden: true });
+    const fail = (e) => { error.textContent = e.message; error.hidden = false; };
+    return data.unfinished && [error, h("div", { class: "actions" },
+      h("button", { class: "button", type: "button", onclick: (event) => startCurriculum({ session: data.unfinished.session }, event.currentTarget, fail) }, "Carry on"))];
+  };
   if (view.verdict) main = recallVerdict(data, token, view.verdict);
   else if (finished) main = recallDone(data, token);
   else if (asking) main = recallQuestion(data, token, Boolean(view.session));
@@ -880,10 +892,10 @@ function drawToday(data, token, view = {}) {
       upNextCard(data.up_next),
       recall.off
         ? h("section", { class: "card" }, h("h2", { class: "card-title" }, "Daily recall is off"), h("p", { class: "muted" }, recall.lead),
-          h("div", { class: "actions" }, h("a", { class: "button", href: "#/settings?show=courses" }, "Choose courses")))
-        : recall.status === "empty" && data.continue ? h("section", { class: "card" }, h("h2", { class: "card-title" }, "Recall starts soon"), h("p", { class: "muted" }, recall.lead)) : null,
-      data.continue ? null : h("section", { class: "card" },
-        h("h2", { class: "card-title" }, "Start your first course"),
+          h("div", { class: "actions" }, h("a", { class: "button", href: "#/curricula" }, "Choose courses")))
+        : recall.status === "empty" && (data.continue || data.unfinished) ? h("section", { class: "card" }, h("h2", { class: "card-title" }, data.unfinished ? "Recall in progress" : "Recall starts soon"), h("p", { class: "muted" }, recall.lead), carryOn()) : null,
+      data.continue || data.unfinished ? null : h("section", { class: "card" },
+        h("h2", { class: "card-title" }, recall.status === "empty" ? "Start your first course" : "Start another course"),
         h("p", { class: "muted" }, "Say what you want to learn, or pick a ready-made course. Questions you get right come back here a few days later."),
         h("div", { class: "actions" }, h("a", { class: "button", href: "#/courses" }, "Plan a course"), h("a", { class: "button button-ink", href: "#/library" }, "Browse the library"))),
       data.picks.length ? h("div", { class: "grid" }, data.picks.map((c) => libraryCard(c))) : null);
@@ -891,16 +903,17 @@ function drawToday(data, token, view = {}) {
   mount(app, head, h("div", { class: "course-layout" }, main, h("aside", { class: "side" }, side)));
 }
 
-/** Draw a recall screen after an action: Today's, or the "Recall this course" session's. */
+/** Draw a recall screen after an action: Today's, or a session's, over one course or a curriculum. */
 function drawRecall(data, token, view) {
-  (data.recall.scope === "course" ? drawCourseRecall : drawToday)(data, token, view);
+  (data.recall.scope === "day" ? drawToday : drawCourseRecall)(data, token, view);
 }
 
 /*
- * "Recall this course": the same session screen as Today's, for one course. It is started from the course or its
- * library page, and `data.back` is where closing and finishing go.
+ * A recall session: the same screen as Today's, for one course ("Recall this course") or a curriculum. `data.back`
+ * is where closing and finishing go, and `data.backLabel` is what the finished screen calls it.
  */
-let courseSession = null; // { id, data }: the session the #/course/:id/recall route shows. Kept in memory only.
+let courseSession = null; // { id, data }: the session on screen. `id` is the course, or CURRICULUM. Kept in memory only.
+const CURRICULUM = "curriculum";
 
 /**
  * The Recall button for a course, with its note, or with why it can't start yet. A 409 shows under it.
@@ -911,11 +924,13 @@ function recallButton(courseId, recall, back, tone = "button-quiet") {
   const button = h("button", {
     class: `button ${tone}`, type: "button", disabled: !recall.available,
     onclick: async () => {
+      const token = renderToken;
       button.disabled = true;
       error.hidden = true;
       try {
         const state = await api(`/api/courses/${courseId}/recall`, { method: "POST" });
-        courseSession = { id: courseId, data: { ...state, back } };
+        if (token !== renderToken) return; // The learner has gone somewhere else.
+        courseSession = { id: courseId, data: { ...state, back, backLabel: "Back to the course" } };
         location.hash = `#/course/${courseId}/recall`;
       } catch (e) {
         error.textContent = e.message;
@@ -931,7 +946,7 @@ function recallButton(courseId, recall, back, tone = "button-quiet") {
 function renderCourseRecall(id) {
   const token = ++renderToken;
   // There's no reading a session back, so a reload or a stale link goes to the course, where Recall carries on.
-  if (courseSession?.id !== id) return location.replace(`#/course/${id}`);
+  if (courseSession?.id !== id) return location.replace(id === CURRICULUM ? "#/curricula" : `#/course/${id}`);
   drawCourseRecall(courseSession.data, token, { session: true });
 }
 
@@ -1015,7 +1030,7 @@ function recallVerdict(data, token, { q, response, result, schedule }) {
   const go = async () => {
     next.disabled = true;
     // Today's set is finished, so read Today again: the course to continue may have moved on.
-    if (last && recall.scope !== "course") Object.assign(data, await api("/api/today").catch(() => data));
+    if (last && recall.scope === "day") Object.assign(data, await api("/api/today").catch(() => data));
     if (token === renderToken) drawRecall(data, token, { session: true });
   };
   const next = h("button", { class: "button button-ink", type: "button", onclick: go }, last ? "Finish" : "Next");
@@ -1044,7 +1059,7 @@ function recallVerdict(data, token, { q, response, result, schedule }) {
 
 function recallDone(data, token) {
   const { recall, streak } = data;
-  const ofCourse = recall.scope === "course";
+  const ofCourse = recall.scope !== "day";
   const next = ofCourse ? null : data.continue;
   return h("section", { class: "panel stage", "aria-label": "Recall done" },
     h("div", { class: "recall-top" }, marksView(recall, false)),
@@ -1056,7 +1071,7 @@ function recallDone(data, token) {
     next ? h("div", { class: "recall-source" }, thumb(next.course), h("div", {}, h("strong", {}, next.course.title || next.course.prompt), h("span", { class: "muted" }, next.detail))) : null,
     h("div", { class: "actions" },
       next ? h("a", { class: "button", href: `#/course/${next.course.id}` }, "Continue your course") : null,
-      ofCourse ? h("a", { class: "button", href: data.back }, "Back to the course") : null,
+      ofCourse ? h("a", { class: "button", href: data.back }, data.backLabel) : null,
       recall.more_available ? h("button", { class: "button button-ink", type: "button", onclick: (event) => moreRecall(data, token, event.currentTarget) }, "5 more questions") : null,
       ofCourse ? null : h("button", { class: "link-button", type: "button", onclick: () => drawToday(data, token) }, "Done")));
 }
@@ -1084,8 +1099,193 @@ function skipQuestion(data, token, q, controls) {
   return recallAction(data, token, `/api/recall/${q.id}/skip`, {}, null, { session: true }).finally(() => { for (const b of controls.buttons) b.disabled = false; });
 }
 
+/*
+ * Curricula: what recall draws from. The list says which source daily recall uses, and the picker is a tree of the
+ * learner's courses under their topics. The same picker edits a curriculum and "All your courses".
+ */
+async function renderCurricula(id = null) {
+  const token = ++renderToken;
+  app.replaceChildren(h("div", { class: "panel stage" }, workingView("Gathering your courses")));
+  try {
+    const data = await api("/api/curricula");
+    if (token === renderToken) drawCurricula(data, token, id);
+  } catch (e) {
+    if (token === renderToken) app.replaceChildren(h("p", { class: "error-text", role: "alert" }, e.message), h("div", { class: "actions" }, h("button", { class: "button", onclick: () => renderCurricula(id) }, "Try again")));
+  }
+}
+
+/** Start a session on a saved curriculum or on picked courses. A 409 with `next` names the course to carry on with. */
+async function startCurriculum(target, button, fail, token = renderToken) {
+  button.disabled = true;
+  try {
+    const state = await api("/api/recall/session", { method: "POST", body: JSON.stringify(target) });
+    if (token !== renderToken) return; // The learner has gone somewhere else.
+    courseSession = { id: CURRICULUM, data: { ...state, back: "#/curricula", backLabel: "Back to your curricula" } };
+    location.hash = "#/curricula/recall";
+  } catch (e) {
+    button.disabled = false;
+    fail(e);
+  }
+}
+const nextLink = (next) => next ? h("a", { href: `#/course/${next.id}` }, `Carry on with ${next.title}`) : null;
+
+/** `draft` is the choice being made in the picker. It is kept when the list above it is drawn again. */
+function drawCurricula(data, token, id, draft = { picked: new Set(), name: "", daily: false }) {
+  if (!data.groups.length) {
+    return mount(app, h("header", { class: "course-head" }, h("div", {}, h("h1", {}, "Curricula"), h("p", {}, "A curriculum is a set of your courses to recall together. Start a course first, then pick it here."))),
+      h("div", { class: "actions" }, h("a", { class: "button", href: "#/courses" }, "Plan a course"), h("a", { class: "button button-ink", href: "#/library" }, "Browse the library")));
+  }
+  const editing = id === "all" ? data.all : id ? data.curricula.find((c) => c.id === id) : null;
+  if (id && !editing) return location.replace("#/curricula");
+  if (editing) {
+    const all = id === "all";
+    return mount(app,
+      h("header", { class: "course-head" },
+        h("div", {}, h("h1", {}, all ? "All your courses" : editing.label),
+          h("p", {}, all ? "Daily recall uses these unless you choose a curriculum. New courses join by themselves." : "Change the courses or the name. Your courses and their schedule stay as they are.")),
+        h("a", { class: "link-button", href: "#/curricula" }, "Close")),
+      curriculumPicker(data, token, editing, all, { picked: new Set(editing.course_ids), name: editing.name ?? "", daily: editing.daily }));
+  }
+  const error = h("p", { class: "error-text", role: "alert", hidden: true });
+  const fail = (e) => { mount(error, e.message, " ", nextLink(e.data?.next)); error.hidden = false; };
+  const choose = async (sourceId, event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      await api("/api/settings", { method: "PUT", body: JSON.stringify({ recall_source: sourceId }) });
+      const fresh = await api("/api/curricula");
+      if (token !== renderToken) return;
+      drawCurricula(fresh, token, null, draft);
+      app.querySelector(`[data-key="${CSS.escape(sourceId ?? "all")}"]`)?.focus();
+      live.textContent = `Daily recall draws from ${fresh.source.label}.`;
+    } catch (e) {
+      button.disabled = false;
+      fail(e);
+    }
+  };
+  const row = (c) => h("div", { class: "curriculum" },
+    h("div", {}, h("h3", {}, c.label),
+      h("p", { class: "muted" }, c.recall.available ? `${c.courses} · ${c.recall.label}` : c.recall.reason ?? c.courses),
+      c.recall.available || !c.recall.next ? null : h("p", {}, nextLink(c.recall.next))),
+    h("div", { class: "curriculum-actions" },
+      h("button", {
+        class: `chip toggle${c.daily ? " chip-on" : ""}`, type: "button", "aria-pressed": String(c.daily), "aria-label": `Use ${c.label} for daily recall`,
+        "data-key": c.id ?? "all", disabled: Boolean(c.id) && !c.course_ids.length, onclick: (event) => (c.daily ? null : choose(c.id, event)),
+      }, c.daily ? "Daily recall" : "Use for daily"),
+      c.id ? h("button", { class: "chip", type: "button", disabled: !c.recall.available, "aria-label": `Recall ${c.label} now`, onclick: (event) => startCurriculum({ curriculum_id: c.id }, event.currentTarget, fail) }, "Recall now") : null,
+      h("a", { class: "chip", href: `#/curricula/${c.id ?? "all"}`, "aria-label": `Edit ${c.label}` }, "Edit")));
+  const rest = data.unfinished && h("div", { class: "curriculum" },
+    h("div", {}, h("h3", {}, data.unfinished.label), h("p", { class: "muted" }, `Recall you started today · ${data.unfinished.left}`)),
+    h("div", { class: "curriculum-actions" }, h("button", { class: "chip", type: "button", onclick: (event) => startCurriculum({ session: data.unfinished.session }, event.currentTarget, fail) }, "Carry on")));
+  mount(app,
+    h("header", { class: "course-head" },
+      h("div", {}, h("h1", {}, "Curricula"), h("p", {}, "A curriculum is a set of your courses to recall together. Daily recall draws from one choice at a time: all your courses, or one curriculum.")),
+      h("a", { class: "link-button", href: "#/" }, "Back to Today")),
+    h("div", { class: "curricula" },
+      h("section", { class: "panel curriculum-list", "aria-label": "What daily recall draws from" }, rest, [data.all, ...data.curricula].map(row), error),
+      h("section", {}, h("h2", { class: "picker-title" }, "Pick courses"), curriculumPicker(data, token, null, false, draft))));
+}
+
+/** The tree of courses, with a box on each topic that ticks everything under it, and what to do with the choice. */
+function curriculumPicker(data, token, editing, all, draft) {
+  const { picked } = draft;
+  const everything = data.groups.flatMap((g) => g.courses);
+  const error = h("p", { class: "error-text", role: "alert", hidden: true });
+  const fail = (e) => { mount(error, e.message, " ", nextLink(e.data?.next)); error.hidden = false; };
+  const count = h("p", { class: "muted", "aria-live": "polite" });
+  const buttons = [];
+  const sync = [];
+  const refresh = () => {
+    for (const update of sync) update();
+    const chosen = everything.filter((c) => picked.has(c.id));
+    count.textContent = chosen.length ? `${plural(chosen.length, "course")} picked` : all ? "No courses. Daily recall will be off." : "No courses picked";
+    for (const b of buttons) b.disabled = !chosen.length && !all;
+    error.hidden = true;
+  };
+  const box = (label, courses) => {
+    const input = h("input", { type: "checkbox", onchange: () => {
+      for (const c of courses) input.checked ? picked.add(c.id) : picked.delete(c.id);
+      refresh();
+    } });
+    sync.push(() => {
+      const on = courses.filter((c) => picked.has(c.id)).length;
+      input.checked = on === courses.length;
+      input.indeterminate = on > 0 && on < courses.length;
+    });
+    return h("label", { class: "tick" }, input, h("i", { "aria-hidden": "true" }), label);
+  };
+  const tree = h("div", { class: "tree" }, data.groups.map((g) => h("fieldset", {},
+    h("legend", { class: "visually-hidden" }, g.title),
+    box(h("span", { class: "tree-topic" }, h("strong", {}, g.title), h("span", { class: "muted" }, plural(g.courses.length, "course"))), g.courses),
+    h("div", { class: "tree-courses" }, g.courses.map((c) => box(h("span", { class: "tree-course" }, thumb(c.course),
+      h("span", {}, h("strong", {}, c.title), h("span", { class: "muted" }, c.detail))), [c]))))));
+
+  const act = (label, tone, work) => {
+    const button = h("button", { class: `button ${tone}`, type: "button", onclick: async () => {
+      error.hidden = true;
+      button.disabled = true;
+      try { await work(button); } catch (e) { button.disabled = false; fail(e); }
+    } }, label);
+    return button;
+  };
+  const name = all ? null : h("input", { type: "text", name: "curriculum-name", maxlength: "60", value: draft.name, placeholder: "Name it, if you like", autocomplete: "off", "aria-label": "Curriculum name (optional)", oninput: () => { draft.name = name.value; } });
+  const daily = all ? null : h("input", { type: "checkbox", name: "daily", onchange: () => { draft.daily = daily.checked; } });
+  if (daily) daily.checked = draft.daily;
+  const done = async (message) => {
+    if (token !== renderToken) return;
+    live.textContent = message;
+    if (location.hash === "#/curricula") await renderCurricula();
+    else location.hash = "#/curricula";
+  };
+  // Kept after the first save, so trying again after an error changes that curriculum instead of adding another.
+  let savedId = editing?.id ?? null;
+  let savedDaily = Boolean(editing?.daily);
+  const store = async () => {
+    const use = daily.checked;
+    const { id } = await api(savedId ? `/api/curricula/${savedId}` : "/api/curricula", {
+      method: savedId ? "PUT" : "POST", // Sent only when changed, so saving here can't undo a choice made in another tab.
+      body: JSON.stringify({ name: name.value, course_ids: [...picked], ...(use === savedDaily ? {} : { daily: use }) }),
+    });
+    savedDaily = use;
+    return (savedId = id);
+  };
+  const save = act("Save", editing ? "" : "button-ink", async () => {
+    if (all) {
+      const change = Object.fromEntries(everything.filter((c) => c.included !== picked.has(c.id)).map((c) => [c.id, picked.has(c.id)]));
+      await api("/api/settings", { method: "PUT", body: JSON.stringify({ recall_courses: change }) });
+    } else {
+      await store();
+    }
+    await done("Saved.");
+  });
+  buttons.push(save);
+  let start = null;
+  if (!editing) {
+    start = act("Recall now", "", async () => {
+      // A name or "Use for daily recall" says to keep it, so it is saved on the way.
+      const keep = savedId || name.value.trim() || daily.checked;
+      const target = keep ? { curriculum_id: await store() } : { course_ids: [...picked] };
+      if (token === renderToken) await startCurriculum(target, start, fail, token); // Not if the learner left while it was saving.
+    });
+    buttons.push(start);
+  }
+  // Two steps, so a curriculum isn't lost to one stray click.
+  let sure = false;
+  const remove = editing && !all ? h("button", { class: "link-button", type: "button", onclick: async () => {
+    if (!sure) { sure = true; remove.textContent = "Delete this curriculum?"; return; }
+    remove.disabled = true;
+    try { await api(`/api/curricula/${editing.id}`, { method: "DELETE" }); await done("Deleted."); } catch (e) { remove.disabled = false; fail(e); }
+  } }, "Delete") : null;
+  const view = h("div", { class: "course-picker" }, tree,
+    h("div", { class: "picker-bar" }, count, name,
+      daily ? h("label", { class: "tick" }, daily, h("i", { "aria-hidden": "true" }), h("span", {}, "Use for daily recall")) : null,
+      error, h("div", { class: "actions" }, start, save, remove)));
+  refresh();
+  return view;
+}
+
 /* Settings */
-async function renderSettings(params) {
+async function renderSettings() {
   const token = ++renderToken;
   app.replaceChildren(h("div", { class: "panel stage" }, workingView("Opening your settings")));
   let settings;
@@ -1115,13 +1315,6 @@ async function renderSettings(params) {
     }
   };
   const chip = (label, on, change) => h("button", { class: `chip${on ? " chip-on" : ""}`, type: "button", "aria-pressed": String(on), "data-key": JSON.stringify(change), onclick: (event) => save(change, event.currentTarget) }, label);
-  const courseRow = (c) => h("div", { class: "recall-course" },
-    thumb(c.course),
-    h("div", {}, h("strong", {}, c.title), h("span", { class: "muted" }, c.detail)),
-    h("button", {
-      class: `chip toggle${c.included ? " chip-on" : ""}`, type: "button", "aria-pressed": String(c.included), "aria-label": `${c.title} in daily recall`, "data-key": `course:${c.id}`,
-      onclick: (event) => save({ recall_courses: { [c.id]: !c.included } }, event.currentTarget),
-    }, c.included ? "On" : "Off"));
   const group = (title, note, ...content) => h("div", { class: "setting" }, h("h2", {}, title), h("p", { class: "muted" }, note), content);
   const draw = () => mount(app,
     h("header", { class: "course-head" }, h("div", {}, h("h1", {}, "Settings"), h("p", {}, "How daily recall works for you."))),
@@ -1130,15 +1323,11 @@ async function renderSettings(params) {
         h("div", { class: "chips", role: "group", "aria-label": "Daily goal" }, settings.goals.map((g) => chip(`${g} questions`, g === settings.daily_goal, { daily_goal: g })))),
       group("Short answers in recall", "A couple of questions a day that you answer in your own words. They take a few seconds to grade.",
         h("div", { class: "chips", role: "group", "aria-label": "Short answers in recall" }, chip("On", settings.short_answers, { short_answers: true }), chip("Off", !settings.short_answers, { short_answers: false }))),
-      settings.recall_courses?.length ? h("div", { class: "setting", id: "recall-courses" },
-        h("h2", {}, "Courses in daily recall"),
-        h("p", { class: "muted" }, "Daily recall draws from the courses you leave on. You can still recall any course from its page."),
-        h("div", { class: "recall-courses" }, settings.recall_courses.map(courseRow))) : null,
+      settings.recall_courses.length ? group("What daily recall draws from", "All your courses, or a curriculum: a set of courses you pick.",
+        h("div", { class: "setting-row" }, h("strong", {}, settings.recall_source.label), h("a", { class: "button button-ink", href: "#/curricula" }, "Change"))) : null,
       group("Time zone", "Your days and your streak follow this zone. It comes from your device.", h("p", {}, settings.time_zone)),
       error));
   draw();
-  // "Choose courses" on Today opens the settings at this group.
-  if (params?.get("show") === "courses") app.querySelector("#recall-courses")?.scrollIntoView({ block: "start" });
 }
 
 /* Stats */
@@ -1271,6 +1460,7 @@ function route() {
   const [path, query = ""] = location.hash.split("?");
   const course = path.match(/^#\/course\/([\w-]+)$/);
   const courseRecall = path.match(/^#\/course\/([\w-]+)\/recall$/);
+  const curricula = path.match(/^#\/curricula(?:\/([\w-]+))?$/);
   const library = path.match(/^#\/library(?:\/([\w-]+))?$/);
   window.scrollTo(0, 0);
   hotkeys = null;
@@ -1278,7 +1468,9 @@ function route() {
   for (const link of document.querySelectorAll(".nav a")) link.toggleAttribute("aria-current", link.getAttribute("href") === (path || "#/"));
   if (path === "#/stats") renderStats();
   else if (path === "#/courses") renderHome();
-  else if (path === "#/settings") renderSettings(new URLSearchParams(query));
+  else if (path === "#/settings") renderSettings();
+  else if (path === "#/curricula/recall") renderCourseRecall(CURRICULUM);
+  else if (curricula) renderCurricula(curricula[1]);
   else if (course) renderCourse(course[1]);
   else if (courseRecall) renderCourseRecall(courseRecall[1]);
   else if (library?.[1]) renderLibraryCourse(library[1]);

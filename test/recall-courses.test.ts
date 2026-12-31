@@ -9,7 +9,7 @@ import {
 import { DAY, ZONE, addBank, addCourse, makeEnv, one, rows, usualLearner } from "./world";
 
 type Row = { id: string; course_id: string; item_id: string | null; origin: string; status: string; session_id: string | null; correct_index: number | null; concept: string };
-const setRows = (env: Env) => rows<Row>(env, "SELECT * FROM recall_questions WHERE session_id IS NULL ORDER BY position");
+const setRows = (env: Env) => rows<Row>(env, "SELECT * FROM recall_questions WHERE session_id IS NULL AND status != 'ready' ORDER BY position");
 const sessionRows = (env: Env, session: string) => rows<Row>(env, "SELECT * FROM recall_questions WHERE session_id = ? ORDER BY position", session);
 
 /** A second, finished course with `count` subtopics, each answered right, each with unseen bank questions. */
@@ -279,7 +279,7 @@ test("when a course session holds every idea, Today and Recall on another course
   await startCourseRecall(env, null, "c1", ZONE, now);
   const day = await today(env, null, ZONE, now + 1000);
   assert.equal(day.recall.status, "empty");
-  assert.match(day.recall.lead, /in the course recall you started/);
+  assert.match(day.recall.lead, /in the recall you started/);
   // A course whose own ideas aren't in any set gets its own reason, not "they're in today's daily recall".
   await env.DB.prepare("UPDATE modules SET status = 'passed' WHERE course_id = 'fresh'").run();
   await env.DB.prepare("UPDATE modules SET concepts = '[]' WHERE course_id = 'fresh'").run();

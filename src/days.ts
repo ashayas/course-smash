@@ -88,7 +88,7 @@ export async function saveSettings(env: Env, learner: Learner, change: { daily_g
   return settingsView({ ...learner, daily_goal: goal, short_answers: short ? 1 : 0 });
 }
 
-type DayRow = { day: string; recall_answered: number; course_answered: number; counted: number; rest: number; recall_skipped: number };
+type DayRow = { day: string; recall_answered: number; course_answered: number; counted: number; rest: number; recall_skipped: number; recall_done: number };
 
 /** Newest first. Two years is more than any calendar shows, and enough to walk a long streak. */
 async function loadDays(env: Env, owner: string) {
@@ -145,9 +145,12 @@ export async function countDay(env: Env, learner: Learner, day: string) {
   let met = answered >= DAY_GOAL;
   if (!met && answered > 0) {
     // A short recall set, finished, is a full day for a learner who doesn't have five questions to answer yet.
-    const set = await env.DB.prepare("SELECT COUNT(*) AS total, COALESCE(SUM(status = 'set'), 0) AS open FROM recall_questions WHERE owner = ? AND day = ? AND session_id IS NULL")
-      .bind(learner.owner, day).first<{ total: number; open: number }>();
-    met = Boolean(set && set.total > 0 && set.total < DAY_GOAL && !set.open);
+    // Once a change of source has set questions aside ('ready'), the set also has to have been finished by the learner,
+    // since changing to a source with nothing to ask leaves nothing open either.
+    const set = await env.DB.prepare(
+      "SELECT COALESCE(SUM(status != 'ready'), 0) AS total, COALESCE(SUM(status = 'set'), 0) AS open, COALESCE(SUM(status = 'ready'), 0) AS aside FROM recall_questions WHERE owner = ? AND day = ? AND session_id IS NULL",
+    ).bind(learner.owner, day).first<{ total: number; open: number; aside: number }>();
+    met = Boolean(set && set.total > 0 && set.total < DAY_GOAL && !set.open && (!set.aside || row.recall_done));
   }
   if (!met) return;
   const { meta } = await env.DB.prepare("UPDATE learner_days SET counted = 1 WHERE owner = ? AND day = ? AND counted = 0").bind(learner.owner, day).run();

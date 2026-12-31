@@ -1,10 +1,10 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { AnswerError, advance, advanceWaiting, answerQuestion, catalogCourse, catalogMisses, courseView, createCourse, deleteCourse, learnerStats, listCatalog, listCourses, listTopics, setCourseIcon, similarCatalogCourses, startCatalogCourse } from "./agent";
+import { AnswerError, advance, advanceWaiting, answerQuestion, catalogCourse, catalogMisses, courseView, createCourse, learnerStats, listCatalog, listCourses, listTopics, setCourseIcon, similarCatalogCourses, startCatalogCourse } from "./agent";
 import { authenticate, authenticateBasic, clearedSessionCookie, ownerOf, sessionCookie, sessionToken, sessionUser } from "./auth";
 import { type EmbedMessage, consume, sweep } from "./embeddings";
 import { IconSchema } from "./icon";
 import { createMcpServer } from "./mcp";
-import { answerRecall, changeRecallSettings, courseRecall, moreRecall, recallSettings, skipRecall, skipRecallDay, startCourseRecall, today, yourCatalogCourse } from "./recall";
+import { answerRecall, changeRecallSettings, courseRecall, curriculaView, moreRecall, NothingPassed, recallSettings, removeCourse, removeCurriculum, saveCurriculum, skipRecall, skipRecallDay, startCourseRecall, startCurriculumRecall, today, yourCatalogCourse } from "./recall";
 import { appConfig, filterCatalog, withInsights } from "./views";
 
 const PUBLIC_PATHS = new Set(["/login", "/styles.css", "/favicon.svg", "/login.js", "/login-city.js", "/city.js", "/og.png", "/privacy", "/support", "/press"]);
@@ -93,10 +93,34 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, path
   // recall_courses: the learner's courses, each with whether it feeds daily recall. See src/recall.ts.
   if (path === "/api/settings" && method === "GET") return json(await recallSettings(env, owner, zone));
   if (path === "/api/settings" && method === "PUT") {
-    const body = (await request.json().catch(() => null)) as { daily_goal?: unknown; short_answers?: unknown; recall_courses?: unknown } | null;
+    const body = (await request.json().catch(() => null)) as { daily_goal?: unknown; short_answers?: unknown; recall_courses?: unknown; recall_source?: unknown } | null;
     try {
       return json(await changeRecallSettings(env, owner, body ?? {}, zone));
     } catch (error) {
+      if (error instanceof AnswerError) return json({ error: error.message }, error.status);
+      throw error;
+    }
+  }
+  // Curricula: the learner's own choices of courses to recall together. See src/curricula.ts.
+  if (path === "/api/curricula" && method === "GET") return json(await curriculaView(env, owner, zone));
+  const curriculum = path.match(/^\/api\/curricula(?:\/([\w-]+))?$/);
+  if (curriculum && ["POST", "PUT", "DELETE"].includes(method) && (method === "POST") === !curriculum[1]) {
+    try {
+      if (method === "DELETE") return json(await removeCurriculum(env, owner, curriculum[1]!, zone));
+      const body = (await request.json().catch(() => null)) as { name?: unknown; course_ids?: unknown; daily?: unknown } | null;
+      return json(await saveCurriculum(env, owner, curriculum[1] ?? null, body ?? {}, zone), method === "POST" ? 201 : 200);
+    } catch (error) {
+      if (error instanceof AnswerError) return json({ error: error.message }, error.status);
+      throw error;
+    }
+  }
+  if (path === "/api/recall/session" && method === "POST") {
+    // `curriculum_id` for a saved curriculum, `course_ids` for courses just picked, or `session` to carry on with one.
+    const body = (await request.json().catch(() => null)) as { curriculum_id?: unknown; course_ids?: unknown; session?: unknown } | null;
+    try {
+      return json(await startCurriculumRecall(env, owner, body ?? {}, zone));
+    } catch (error) {
+      if (error instanceof NothingPassed) return json({ error: error.message, next: error.next }, error.status);
       if (error instanceof AnswerError) return json({ error: error.message }, error.status);
       throw error;
     }
@@ -183,7 +207,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, path
       return view ? json({ ...view, recall: await courseRecall(env, owner, id, zone) }) : json({ error: "Course not found." }, 404);
     }
     if (!course[2] && method === "DELETE") {
-      await deleteCourse(env, id, owner);
+      await removeCourse(env, owner, id, zone);
       return json({ ok: true });
     }
     if (course[2] && method === "POST") {

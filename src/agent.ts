@@ -1147,9 +1147,10 @@ export async function advanceWaiting(env: Env, limit = 2) {
   return results.length;
 }
 
-export async function deleteCourse(env: Env, id: string, owner: string | null) {
+/** `first` runs in the same transaction, just before the delete. */
+export async function deleteCourse(env: Env, id: string, owner: string | null, first: D1PreparedStatement[] = []) {
   // D1 enforces foreign keys, so children go via ON DELETE CASCADE.
-  const { meta } = await env.DB.prepare("DELETE FROM courses WHERE id = ? AND owner IS ?").bind(id, owner).run();
+  const { meta } = (await env.DB.batch([...first, env.DB.prepare("DELETE FROM courses WHERE id = ? AND owner IS ?").bind(id, owner)])).at(-1)!;
   if (meta.changes) await forgetBank(env, privateBankId(id));
   if (meta.changes) await env.DB.prepare("DELETE FROM catalog_courses WHERE id = ? AND visibility = 'private'").bind(privateBankId(id)).run();
 }

@@ -377,14 +377,52 @@ input[type=search] { width: 100%; background: var(--bio-ink); border: 0; border-
 .setting h2 { font-size: 25px; letter-spacing: -.03em; margin-bottom: 6px; }
 .setting p { font-size: 16px; }
 .setting .chips, .setting > p + p { margin-top: 14px; }
-.recall-courses { display: grid; gap: 10px; margin-top: 18px; }
-.recall-course { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 16px; align-items: center; padding: 10px 12px 10px 10px; border-radius: 20px; background: var(--bio-ink); }
-.recall-course strong { display: block; font-size: 16px; font-weight: 500; overflow-wrap: anywhere; }
-.recall-course span { display: block; font-size: 16px; }
-.recall-course .thumb { background: var(--bio-surface); }
-/* The switch is a chip on the ink row, so it sits on the surface colour to stay visible when off. */
-.recall-course .toggle { min-width: 72px; text-align: center; justify-content: center; background: var(--bio-surface); }
-.recall-course .toggle.chip-on { background: var(--bio-yellow); }
+.setting-row { display: flex; flex-wrap: wrap; gap: 14px 20px; align-items: center; justify-content: space-between; margin-top: 18px; }
+.setting-row strong { font-weight: 500; overflow-wrap: anywhere; }
+
+/* Curricula: what recall draws from, and the tree of courses to pick from */
+.today-actions { display: grid; gap: 14px; justify-items: end; }
+.source-link { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 20px; align-items: center; max-width: 380px; padding: 14px 20px; border-radius: 20px; background: var(--bio-surface); font-size: 16px; text-decoration: none; }
+.source-link strong { grid-row: 2; font-weight: 500; overflow-wrap: anywhere; }
+.source-change { grid-column: 2; grid-row: 1 / 3; text-decoration: underline; text-underline-offset: 4px; }
+.curricula { display: grid; gap: 48px; }
+.curriculum-list { display: grid; gap: 10px; padding: clamp(14px, 2vw, 24px); }
+.curriculum { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px 24px; align-items: center; padding: 18px 20px; border-radius: 20px; background: var(--bio-ink); }
+.curriculum h3 { font-size: 21px; font-weight: 600; letter-spacing: -.02em; line-height: 1.2; overflow-wrap: anywhere; }
+.curriculum p { margin-top: 6px; font-size: 16px; }
+.curriculum-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.curriculum-actions .chip { display: inline-flex; align-items: center; background: var(--bio-surface); text-decoration: none; }
+.curriculum-actions .chip-on { background: var(--bio-yellow); }
+.curriculum-actions .chip:disabled { opacity: .45; cursor: not-allowed; translate: none; }
+.picker-title { font-size: 35px; letter-spacing: -.03em; margin-bottom: 20px; }
+.course-picker { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: var(--bio-gap); align-items: start; }
+.tree { display: grid; gap: 20px; }
+.tree fieldset { min-width: 0; margin: 0; border: 0; padding: 18px; border-radius: var(--bio-radius-card); background: var(--bio-surface); }
+.tree strong { display: block; font-weight: 500; overflow-wrap: anywhere; }
+.tree .muted { display: block; font-size: 16px; }
+.tree-topic strong { font-size: 21px; font-weight: 600; letter-spacing: -.02em; }
+.tree-courses { display: grid; gap: 8px; margin: 12px 0 0 14px; padding-left: 22px; }
+.tree-course { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; align-items: center; }
+.tree-courses .tick { padding: 10px 12px; border-radius: 20px; background: var(--bio-ink); }
+.tree-courses .thumb { background: var(--bio-surface); }
+.tick { position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 14px; align-items: center; min-height: 44px; cursor: pointer; }
+.tick input { position: absolute; width: 28px; height: 28px; margin: 0; opacity: 0; cursor: pointer; }
+.tick > i { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; border: 2px solid var(--bio-muted); }
+.tick input:checked + i, .tick input:indeterminate + i { border-color: var(--bio-yellow); background: var(--bio-yellow); }
+.tick input:checked + i::after { content: ""; width: 7px; height: 13px; margin-top: -3px; border: solid var(--bio-ink); border-width: 0 3px 3px 0; rotate: 45deg; }
+.tick input:indeterminate + i::after { content: ""; width: 14px; height: 3px; background: var(--bio-ink); }
+.tick input:focus-visible + i { outline: 3px solid var(--bio-yellow); outline-offset: 3px; }
+.picker-bar { position: sticky; top: 20px; display: grid; gap: 16px; padding: 24px; border-radius: var(--bio-radius-card); background: var(--bio-surface); }
+.picker-bar input[type="text"] { width: 100%; min-height: 52px; padding: 0 20px; border: 0; border-radius: 20px; background: var(--bio-ink); }
+.picker-bar .actions { margin-top: 0; }
+.picker-bar .error-text { margin-top: 0; font-size: 16px; }
+@media (max-width: 900px) {
+  .course-picker, .curriculum { grid-template-columns: minmax(0, 1fr); }
+  .picker-bar { position: static; }
+  .today-actions { justify-items: stretch; }
+  .source-link { max-width: none; }
+  .tree-courses { margin-left: 0; padding-left: 14px; }
+}
 .recall-action { display: grid; gap: 8px; justify-items: start; max-width: 30ch; }
 .recall-action .muted { font-size: 16px; }
 .recall-action .error-text { margin-top: 0; }
