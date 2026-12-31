@@ -8,7 +8,7 @@ Answers for the Data safety section in Play Console (App content). They match wh
 |---|---|
 | Does your app collect or share any of the required user data types? | Yes |
 | Is all of the user data collected by your app encrypted in transit? | Yes. Release builds only talk to the server over HTTPS. |
-| Do you provide a way for users to request that their data is deleted? | Yes. Deleting a course in the app deletes its questions and answers, and deleting a curriculum deletes it and its list of courses. Any recall started from it is kept, even with nothing answered, with the name it had then, until those courses are deleted. Account deletion is by request at https://coursesmash.app/support. |
+| Do you provide a way for users to request that their data is deleted? | Yes. Deleting a course in the app deletes its questions and answers, and deleting a curriculum deletes it and its list of courses. Any recall started from it is kept, even with nothing answered, with the name it was last started under, until those courses are deleted. Account deletion is by request at https://coursesmash.app/support. |
 | Is any data shared with third parties? | No. Cloudflare hosts the server and runs the AI models as a service provider, which Play does not count as sharing. |
 
 ## Data types
@@ -24,7 +24,7 @@ Nothing else that the form asks about is collected: no location, contacts, photo
 ## Why these answers
 
 - The app has one permission, `INTERNET`, and no third-party SDKs.
-- The password is sent once over HTTPS to log in and is never stored on the device. The server stores only a salted hash.
+- The password is sent once over HTTPS to log in and is never stored on the device. The server stores only a salted hash, except for the owner's built-in account, whose login is kept as Worker secrets.
 - After login the app keeps a session token in its private storage, encrypted with a key in the Android Keystore. Backups and device-to-device transfer are switched off for it (`data_extraction_rules.xml`).
 - Every request carries the name of the phone's time zone, such as `Europe/Paris`, and the server keeps it with the account so that a day, and so a streak, starts and ends when the learner's does. It is a setting, not a location: nothing finer than the zone's name is sent, and the app has no location permission. Play's form has no data type for it. The same goes for the three recall settings: the daily goal, whether recall includes short answers, and what daily recall draws from.
 - Curricula are new in 1.4.0. The server stores the name you give one, if any, and which of your courses are in it. A name is text you write, so it is declared as other user-generated content. It is not sent to an AI model.
