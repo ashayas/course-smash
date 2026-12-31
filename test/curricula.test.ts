@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AnswerError, answerQuestion, deleteCourse } from "../src/agent";
 import { setRecallSkipped, getLearner } from "../src/days";
-import { NothingPassed, answerRecall, changeRecallSettings, curriculaView, moreRecall, recallSettings, removeCurriculum, saveCurriculum, startCourseRecall, startCurriculumRecall, today } from "../src/recall";
+import { NothingPassed, answerRecall, changeRecallSettings, curriculaView, moreRecall, recallSettings, removeCourse, removeCurriculum, saveCurriculum, startCourseRecall, startCurriculumRecall, today } from "../src/recall";
 import { DAY, ZONE, addBank, addCourse, makeEnv, one, rows } from "./world";
 
 type Row = { id: string; course_id: string; origin: string; status: string; session_id: string | null; correct_index: number | null; day: string };
@@ -336,8 +336,12 @@ test("finishing a small curriculum counts the day, and changing back doesn't reo
   await saveCurriculum(env, null, null, { course_ids: ["b"], daily: true }, ZONE);
   const done = await finish(env);
   assert.deepEqual([done.recall.status, done.recall.answered, done.streak.today.counted], ["done", 2, true]);
-  await changeRecallSettings(env, null, { recall_source: a.id }, ZONE);
-  assert.equal((await today(env, null, ZONE)).recall.status, "done");
+  await course(env, "c", 2);
+  const c = await saveCurriculum(env, null, null, { course_ids: ["a", "c"] }, ZONE);
+  for (const id of [a.id, c.id, null, a.id]) {
+    await changeRecallSettings(env, null, { recall_source: id }, ZONE);
+    assert.equal((await today(env, null, ZONE)).recall.status, "done");
+  }
 });
 
 test("saving a curriculum that isn't the source leaves a finished day alone after the goal goes up", async () => {
@@ -363,4 +367,61 @@ test("an idea open on two screens is graded once, whichever answers first", asyn
     assert.equal((await rows(env, "SELECT id FROM recall_attempts")).length, 1);
     assert.equal((await today(env, null, ZONE)).streak.today.answered, 1);
   }
+});
+
+/** Run `work` just before the first batch whose SQL has `text` in it. */
+function before(env: Env, text: string, work: () => Promise<unknown>) {
+  const { batch } = env.DB;
+  let ran = false;
+  env.DB.batch = (async (statements: D1PreparedStatement[]) => {
+    if (!ran && statements.some((s) => (s as unknown as { sql: string }).sql.includes(text))) {
+      ran = true;
+      await work();
+    }
+    return batch.call(env.DB, statements);
+  }) as typeof env.DB.batch;
+}
+
+test("an answer stored while another session takes its idea over still counts once", async () => {
+  const env = makeEnv();
+  await course(env, "a", 1);
+  const picked = await startCurriculumRecall(env, null, { course_ids: ["a"] }, ZONE);
+  let own = picked;
+  const sent = Date.now() - 1000; // the answer was sent before the second session started
+  before(env, "INSERT INTO recall_attempts", async () => { own = await startCourseRecall(env, null, "a", ZONE); });
+  await answerRecall(env, null, picked.recall.question!.id, "0", ZONE, sent);
+  await rejects(answerRecall(env, null, own.recall.question!.id, "0", ZONE), 409, /already answered this idea/);
+  assert.equal((await rows(env, "SELECT id FROM recall_attempts")).length, 1);
+
+  // The other way round: the answer lands after the new session picked the idea, and before it is stored.
+  const other = makeEnv();
+  await course(other, "a", 1);
+  const first = await startCurriculumRecall(other, null, { course_ids: ["a"] }, ZONE);
+  before(other, "INSERT INTO recall_questions", () => answerRecall(other, null, first.recall.question!.id, "0", ZONE));
+  await startCourseRecall(other, null, "a", ZONE).catch(() => null);
+  assert.equal((await rows(other, "SELECT id FROM recall_questions WHERE status = 'set'")).length, 0);
+});
+
+test("a source changed while Today is loading gives questions and a label that agree", async () => {
+  const env = await three();
+  const a = await saveCurriculum(env, null, null, { name: "Only A", course_ids: ["a"], daily: true }, ZONE);
+  const b = await saveCurriculum(env, null, null, { name: "Only B", course_ids: ["b"] }, ZONE);
+  await today(env, null, ZONE);
+  // The new source is stored, and the set hasn't followed yet.
+  await env.DB.prepare("UPDATE learners SET curriculum_id = ? WHERE curriculum_id = ?").bind(b.id, a.id).run();
+  const { recall } = await today(env, null, ZONE);
+  assert.equal(recall.source.label, "Only B");
+  assert.equal((await setRows(env)).find((r) => r.id === recall.question!.id)!.course_id, "b");
+});
+
+test("deleting the daily curriculum's last course brings back what was set aside", async () => {
+  const env = await three();
+  const { recall } = await today(env, null, ZONE);
+  await answerRecall(env, null, recall.question!.id, "0", ZONE);
+  await course(env, "last", 0, { passed: false });
+  await saveCurriculum(env, null, null, { course_ids: ["last"], daily: true }, ZONE);
+  assert.equal((await today(env, null, ZONE)).recall.total, 1);
+  await removeCourse(env, null, "last", ZONE);
+  const day = await today(env, null, ZONE);
+  assert.deepEqual([day.recall.status, day.recall.answered, day.recall.total], ["ready", 1, 10]);
 });
