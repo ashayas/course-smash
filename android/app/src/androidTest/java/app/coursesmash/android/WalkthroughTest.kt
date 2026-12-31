@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -57,7 +58,8 @@ import kotlin.math.abs
  * Pictures named store-... are the ones the store screenshots are made from, each with its subject at the top.
  * The test answers today's recall questions when the learner has any, and passes without them (`recall.status` of `empty`).
  * It starts one library course and one planned course, and deletes both before it ends. It changes the daily goal, the
- * short answers setting and whether the first course is in daily recall, and puts all three back. It recalls the
+ * short answers setting and what daily recall draws from, and puts all three back. It makes a curriculum, uses it for
+ * daily recall, recalls it, edits it and deletes it. The Worker must have curricula for that part; without them it is skipped. It recalls the
  * Kubernetes architecture course on its own when the learner has it, as the demo learner does.
  * Screenshots go to the app's files/walkthrough folder.
  */
@@ -98,7 +100,7 @@ class WalkthroughTest {
         val intent = Intent(instrumentation.targetContext, MainActivity::class.java)
             .putExtra("cs_still", true) // looping art would keep the app from ever going idle
         arguments.getString("csBaseUrl")?.let { intent.putExtra("cs_base_url", it) }
-        ActivityScenario.launch<MainActivity>(intent)
+        val app = ActivityScenario.launch<MainActivity>(intent)
 
         // Start signed out, whatever an earlier run left behind.
         if (waitForAny(listOf("log-in", "tab-you"), 30) == "tab-you") {
@@ -324,6 +326,7 @@ class WalkthroughTest {
         shot(if (planned == "check-answer") "planned-course-question" else "course-planner-unavailable")
         deleteOpenCourse()
 
+        curricula(app)
         you()
 
         // System back goes from a tab to Today. Log out is the last thing on You.
@@ -628,6 +631,190 @@ class WalkthroughTest {
         waitFor("build-course", 20)
     }
 
+    /**
+     * Curricula, from Today: make one from the tree, use it for daily recall, see it on Today, recall it, edit it and
+     * delete it. "All your courses" loses its first course and gets it back. The source ends as it was found.
+     */
+    private fun curricula(app: ActivityScenario<MainActivity>) {
+        press("tab-today")
+        waitFor("today-title", 30)
+        Thread.sleep(2000) // Today shows what it last knew, then catches up
+        if (!exists("recall-source")) return
+        val before = text("recall-source-label")
+        val name = "Walkthrough ${System.currentTimeMillis() % 100_000}"
+        openCurricula()
+        Thread.sleep(1500)
+        shot("curricula")
+
+        // The session left open earlier carries on from here, and closing it comes back here.
+        if (exists("carry-on")) {
+            tap("carry-on")
+            waitFor("recall-pips", 60)
+            shot("curricula-carry-on")
+            press("recall-close")
+            waitFor("curricula-title", 20)
+        }
+
+        // A topic's box ticks all its courses. With one of several taken out again, it is mixed.
+        val firstGroup = rule.onAllNodesWithTag("pick-group").onFirst()
+        scrollTo("pick-group")
+        firstGroup.performClick()
+        assertTrue("The topic is ticked", isOn("pick-group", first = true))
+        scrollTo("pick-course")
+        shot("curricula-topic-ticked")
+        tap("pick-course")
+        assertTrue("One course fewer unticks the topic", !isOn("pick-group", first = true))
+        Thread.sleep(500)
+        shot("curricula-topic-part")
+        tap("pick-course")
+
+        // Only the Kubernetes course, with a name. The pick outlives a change of tab and the screen being made again.
+        val kubernetes = hasTestTag("pick-course") and hasText("Kubernetes architecture", substring = true)
+        val other = hasTestTag("pick-course") and !hasText("Kubernetes architecture", substring = true)
+        tick(other, on = false)
+        tick(kubernetes, on = true)
+        scrollTo("curriculum-name")
+        rule.onNodeWithTag("curriculum-name").performTextInput(name)
+        Espresso.closeSoftKeyboard()
+        press("tab-library")
+        waitFor("library-search", 30)
+        press("tab-today")
+        waitFor("today-title", 20)
+        openCurricula()
+        app.recreate()
+        waitFor("curricula-title", 30)
+        scrollTo("curriculum-name")
+        assertEquals("The name outlives the screen", name, text("curriculum-name"))
+        assertTrue("The pick outlives the screen", text("picker-count").endsWith("picked"))
+        tap("pick-daily")
+        shot("curricula-picked")
+        tap("picker-save")
+        waitForChip("use-daily", "Use $name for daily recall")
+        rule.waitUntil(20_000) { isDaily(name) }
+        Thread.sleep(800)
+        toTop("curricula-title")
+        shot("curricula-saved")
+
+        // Today draws from it.
+        press("tab-today")
+        rule.waitUntil(30_000) { exists("recall-source-label") && text("recall-source-label") == name }
+        Thread.sleep(1500)
+        shot("today-curriculum")
+
+        // Recall it: the same session screen, and closing it goes back to the curricula.
+        openCurricula()
+        tapChip("recall-now", "Recall $name now")
+        waitForAny(listOf("recall-pips", "curricula-error"), 60)
+        assertTrue("The curriculum's session opens: ${if (exists("curricula-error")) text("curricula-error") else ""}", exists("recall-pips"))
+        assertTrue("The tab bar is hidden during a session", !exists("tab-today"))
+        Thread.sleep(1000)
+        shot("curriculum-session")
+        val known = key("/recall")
+        if (exists("recall-option-0")) {
+            tap("recall-option-${option(known, "recall-option", wrong = false) ?: 0}")
+        } else {
+            scrollTo("recall-short-answer")
+            rule.onNodeWithTag("recall-short-answer").performTextInput(shortAnswer(known, wrong = false))
+            Espresso.closeSoftKeyboard()
+        }
+        press("recall-check")
+        if (waitForAny(listOf("recall-verdict", "recall-error"), 120) == "recall-verdict") {
+            Thread.sleep(1000)
+            shot("curriculum-session-verdict")
+            press("recall-next")
+            rule.waitUntil(20_000) { !exists("recall-verdict") }
+        }
+        // On to the end with skips, for the finished screen and its way back.
+        while (!exists("recall-done")) {
+            val count = text("recall-count")
+            press("recall-skip")
+            rule.waitUntil(20_000) { exists("recall-done") || text("recall-count") != count }
+        }
+        Thread.sleep(800)
+        shot("curriculum-session-done")
+        press("recall-back-to-curricula")
+        waitFor("curricula-title", 20)
+
+        // Edit it: another course and another name.
+        val renamed = "$name again"
+        tapChip("edit-curriculum", "Edit $name")
+        waitFor("pick-group", 20)
+        rule.waitUntil(20_000) { exists("curricula-title") && text("curricula-title") == name }
+        shot("curriculum-edit")
+        val more = runCatching { tick(other, on = true) }.isSuccess
+        scrollTo("curriculum-name")
+        rule.onNodeWithTag("curriculum-name").performTextReplacement(renamed)
+        Espresso.closeSoftKeyboard()
+        shot("curriculum-edited")
+        tap("picker-save")
+        waitForChip("edit-curriculum", "Edit $renamed")
+        assertTrue("It is still the source after an edit", isDaily(renamed))
+        if (more) assertTrue("It has another course", rule.onAllNodes(hasText("2 courses", substring = true)).fetchSemanticsNodes().isNotEmpty())
+
+        // Back to the source it was, then delete in two steps.
+        val source = hasTestTag("use-daily") and hasContentDescription("Use $before for daily recall")
+        scrollTo("use-daily", source)
+        rule.onNode(source).performClick()
+        rule.waitUntil(20_000) { isDaily(before) }
+        shot("curricula-source-back")
+        tapChip("edit-curriculum", "Edit $renamed")
+        waitFor("pick-group", 20)
+        tap("picker-delete")
+        assertEquals("Delete this curriculum?", rule.onNodeWithTag("picker-delete").fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text)?.joinToString("") { it.text })
+        shot("curriculum-delete")
+        tap("picker-delete")
+        waitFor("use-daily", 20)
+        rule.waitUntil(20_000) { rule.onAllNodes(hasContentDescription("Edit $renamed")).fetchSemanticsNodes().isEmpty() }
+
+        // "All your courses" is edited in the same picker. Take the first course out and put it back.
+        repeat(2) { turn ->
+            tap("edit-curriculum") // the first row is always "All your courses"
+            rule.waitUntil(20_000) { exists("curricula-title") && text("curricula-title") != "Curricula" }
+            waitFor("pick-course", 20)
+            tap("pick-course")
+            if (turn == 0) shot("curricula-edit-all")
+            tap("picker-save")
+            rule.waitUntil(20_000) { exists("curricula-title") && text("curricula-title") == "Curricula" }
+            waitFor("use-daily", 20)
+            Thread.sleep(1500)
+            if (turn == 0) shot("curricula-all-changed")
+        }
+
+        press("tab-today")
+        rule.waitUntil(30_000) { exists("recall-source-label") && text("recall-source-label") == before }
+    }
+
+    private fun openCurricula() {
+        tap("recall-source")
+        waitFor("curricula-title", 30)
+        waitFor("use-daily", 30)
+    }
+
+    /** Ticks or unticks every course that matches. */
+    private fun tick(courses: SemanticsMatcher, on: Boolean) {
+        scrollTo("pick-course", courses)
+        val nodes = rule.onAllNodes(courses)
+        repeat(nodes.fetchSemanticsNodes().size) { at ->
+            val ticked = nodes[at].fetchSemanticsNode().config.getOrNull(SemanticsProperties.ToggleableState) == androidx.compose.ui.state.ToggleableState.On
+            if (ticked != on) nodes[at].performScrollTo().performClick()
+            rule.waitForIdle()
+        }
+    }
+
+    private fun waitForChip(tag: String, label: String) =
+        rule.waitUntil(20_000) { runCatching { scrollTo(tag, hasTestTag(tag) and hasContentDescription(label)) }.isSuccess }
+
+    private fun tapChip(tag: String, label: String) {
+        val chip = hasTestTag(tag) and hasContentDescription(label)
+        scrollTo(tag, chip)
+        rule.onNode(chip).performClick()
+        rule.waitForIdle()
+    }
+
+    /** Whether daily recall draws from the curriculum with this label. */
+    private fun isDaily(label: String) = rule.onAllNodes(hasTestTag("use-daily") and hasContentDescription("Use $label for daily recall"))
+        .fetchSemanticsNodes().firstOrNull()?.config?.getOrNull(SemanticsProperties.Selected) == true
+
     /** You: the streak, Stats, and the settings, which are changed and then put back. */
     private fun you() {
         press("tab-you")
@@ -673,8 +860,16 @@ class WalkthroughTest {
         tap("short-answers")
         rule.waitUntil(20_000) { isOn("short-answers") == shortAnswers }
 
-        // Courses in daily recall: one switch per course. Turn the first one off and back on, so every course ends on.
-        if (runCatching { toTop("recall-courses", margin = 12) }.isSuccess) {
+        // What daily recall draws from, and the way to change it. A Worker without curricula has a switch per course instead:
+        // turn the first one off and back on, so every course ends on.
+        if (runCatching { scrollTo("change-source") }.isSuccess) {
+            Thread.sleep(800)
+            shot("you-recall-source")
+            tap("change-source")
+            waitFor("use-daily", 30)
+            press("back")
+            waitFor("you-title", 20)
+        } else if (runCatching { toTop("recall-courses", margin = 12) }.isSuccess) {
             Thread.sleep(1500)
             shot("you-recall-courses")
             assertTrue("The first course starts in daily recall", isOn("recall-course", first = true))

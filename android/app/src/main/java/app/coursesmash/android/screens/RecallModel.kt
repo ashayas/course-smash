@@ -13,6 +13,7 @@ import app.coursesmash.android.Today
 import app.coursesmash.android.messageOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -42,19 +43,25 @@ class RecallModel(private val api: ApiClient, private val scope: CoroutineScope)
         private set
 
     /**
-     * A "Recall this course" session, from a course or library page: its own set, driven by what the Worker returns.
-     * While there is one, the session screen shows it instead of Today's set. Closing it goes back to that page.
+     * A session over one course ("Recall this course") or a curriculum: its own set, driven by what the Worker returns.
+     * While there is one, the session screen shows it instead of Today's set. Closing it goes back to the page under it.
      */
-    var courseSession by mutableStateOf<RecallUpdate?>(null)
+    var session by mutableStateOf<RecallUpdate?>(null)
         private set
 
     /** Goes up with every change made here, so a slower refresh never overwrites a newer answer. */
     private var changes = 0
 
-    val streak: Streak? get() = courseSession?.streak ?: today?.streak
+    /** Goes up with every refresh, so of two on their way only the later one counts. */
+    private var refreshes = 0
 
-    /** The set on screen: the course session's while there is one, otherwise Today's. */
-    val recall: Recall? get() = courseSession?.recall ?: today?.recall
+    /** A session on its way that hasn't opened yet. */
+    private var start: Job? = null
+
+    val streak: Streak? get() = session?.streak ?: today?.streak
+
+    /** The set on screen: the session's while there is one, otherwise Today's. */
+    val recall: Recall? get() = session?.recall ?: today?.recall
 
     /** The question on screen: the one just answered while its verdict shows, otherwise the next one. */
     val question: RecallQuestion? get() = if (verdict != null) answered else recall?.question
@@ -64,11 +71,12 @@ class RecallModel(private val api: ApiClient, private val scope: CoroutineScope)
 
     suspend fun refresh() {
         val before = changes
+        val mine = ++refreshes
         try {
             val loaded = api.today()
-            if (before != changes) return
-            // A new question clears what was picked for the old one. A course session's question is not Today's.
-            if (courseSession == null && loaded.recall.question?.id != today?.recall?.question?.id) clearAnswer()
+            if (before != changes || mine != refreshes) return
+            // A new question clears what was picked for the old one. A session's question is not Today's.
+            if (session == null && loaded.recall.question?.id != today?.recall?.question?.id) clearAnswer()
             today = loaded
             loadError = null
         } catch (cancelled: CancellationException) {
@@ -112,39 +120,58 @@ class RecallModel(private val api: ApiClient, private val scope: CoroutineScope)
     }
 
     /**
-     * Starts "Recall this course" and opens its session over the whole screen. A 409 says why there is nothing to ask,
-     * and goes to `failed` so the page can show it under its Recall button.
+     * Starts a session and opens it over the whole screen. `prepare` runs first, for a pick that is saved on the way.
+     * If the learner goes somewhere else meanwhile (`abandonStart`), what `prepare` did stands and nothing opens.
      */
-    fun startCourse(courseId: String, failed: (String) -> Unit) {
+    fun start(call: suspend () -> RecallUpdate, prepare: suspend () -> Unit = {}, started: () -> Unit = {}, failed: (Throwable) -> Unit) {
         if (busy) return
         busy = true
         error = null
         val mine = ++changes
-        scope.launch {
+        start = scope.launch {
             try {
-                val result = api.startCourseRecall(courseId)
-                if (mine == changes) {
-                    next()
-                    courseSession = result
-                    today = today?.copy(streak = result.streak)
-                    inSession = true
-                }
+                prepare()
+                if (mine != changes) return@launch
+                val result = call()
+                if (mine != changes) return@launch
+                next()
+                session = result
+                today = today?.copy(streak = result.streak)
+                inSession = true
+                started()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                if (mine == changes) failed(messageOf(failure))
+                if (mine == changes) failed(failure)
             } finally {
-                if (mine == changes) busy = false
+                if (mine == changes) {
+                    busy = false
+                    start = null
+                }
             }
         }
     }
 
-    /** Five more questions, then on with the session. A course session gets five more from its own course. */
-    fun more() = change({ api.moreRecall(courseSession?.recall?.session) }) { result ->
+    /** The learner has left the screen a session was starting from, so it must not open over the one they went to. */
+    fun abandonStart() {
+        if (start == null) return
+        start = null
+        changes += 1
+        busy = false
+    }
+
+    /** "Recall this course". A 409 says why there is nothing to ask, and goes to `failed` for the page to show under its Recall button. */
+    fun startCourse(courseId: String, failed: (String) -> Unit) = start({ api.startCourseRecall(courseId) }) { failed(messageOf(it)) }
+
+    /** Carries on with a session started earlier today. */
+    fun resume(session: String, started: () -> Unit) = start({ api.resumeRecall(session) }, started = started) { error = messageOf(it) }
+
+    /** Five more questions, then on with the session. A session gets five more from its own courses. */
+    fun more() = change({ api.moreRecall(session?.recall?.session) }) { result ->
         next()
         take(result.streak, result.recall)
         inSession = result.recall.question != null
-        if (!inSession) courseSession = null
+        if (!inSession) session = null
     }
 
     fun skipDay(skipped: Boolean) = change({ api.skipRecallDay(skipped) }) { result ->
@@ -153,7 +180,7 @@ class RecallModel(private val api: ApiClient, private val scope: CoroutineScope)
     }
 
     /**
-     * Back to Today, or to the page a course session was started from. Answers so far are kept by the Worker,
+     * Back to Today, or to the page a session was started from. Answers so far are kept by the Worker,
      * and the rest of the set waits there.
      */
     fun close() {
@@ -164,10 +191,12 @@ class RecallModel(private val api: ApiClient, private val scope: CoroutineScope)
         next()
         error = null
         inSession = false
-        courseSession = null
+        session = null
     }
 
     fun reset() {
+        start?.cancel()
+        start = null
         close()
         today = null
         loadError = null
@@ -179,10 +208,10 @@ class RecallModel(private val api: ApiClient, private val scope: CoroutineScope)
         error = null
     }
 
-    /** A course session's set never becomes Today's, even if it arrives after the session has gone. */
+    /** A session's set never becomes Today's, even if it arrives after the session has gone. */
     private fun take(streak: Streak, recall: Recall) {
-        if (courseSession != null) courseSession = RecallUpdate(streak, recall)
-        today = today?.let { it.copy(streak = streak, recall = if (recall.scope == "course") it.recall else recall) }
+        if (session != null) session = RecallUpdate(streak, recall)
+        today = today?.let { it.copy(streak = streak, recall = if (recall.scope == "day") recall else it.recall) }
     }
 
     /** One change at a time. Its result is dropped if the learner signed out while it was on its way. */

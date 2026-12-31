@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -20,14 +21,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.coursesmash.android.AnswerResult
 import app.coursesmash.android.AppModel
 import app.coursesmash.android.RecallQuestion
+import app.coursesmash.android.RecallSource
 import app.coursesmash.android.Route
 import app.coursesmash.android.Streak
 import app.coursesmash.android.Tab
@@ -75,6 +79,7 @@ fun TodayScreen(model: AppModel) {
         val question = set.question
         if (set.status == "ready" && question != null) {
             item("head") { TodayHead("Daily recall", set.lead) }
+            set.source?.let { item("source") { RecallingFrom(model, it) } }
             item("question") {
                 CardColumn(padding = 18.dp) {
                     RecallQuestionBody(model, question, result = null, onInk = false)
@@ -109,13 +114,24 @@ fun TodayScreen(model: AppModel) {
             val rest = streak.restLabel?.let { " $it." }.orEmpty()
             TodayHead("Today", if (empty) streak.label else set.lead + rest) {
                 if (set.status == "skipped") LinkButton("Do it anyway", { recall.skipDay(false) }, tag = "do-it-anyway")
-                recall.error?.let { ErrorText(it, tag = "recall-error") }
+                if (!empty) recall.error?.let { ErrorText(it, tag = "recall-error") }
             }
         }
+        // With no course to carry on with and nothing to recall, there is no choice to make yet.
+        set.source?.takeIf { !empty || today.next != null || today.unfinished != null }?.let { item("source") { RecallingFrom(model, it) } }
         item("week") { WeekStrip(streak, Modifier.padding(bottom = 20.dp)) }
-        today.next?.let { next ->
-            item("continue") {
-                ContinueCard(model, next, progress = streak.today.takeIf { empty }, more = set.status == "done" && set.moreAvailable)
+        val next = today.next
+        val more = set.status == "done" && set.moreAvailable
+        if (next != null) {
+            item("continue") { ContinueCard(model, next, progress = streak.today.takeIf { empty }, more = more) }
+        } else if (more) {
+            // Every course is complete, so there is only recall to carry on with.
+            item("more") {
+                CardColumn(Modifier.testTag("more-today"), padding = 18.dp) {
+                    T("Want more today?", TypeStyle.CardTitle, Modifier.padding(bottom = 8.dp), heading = true)
+                    T("Your courses still have ideas to recall.", TypeStyle.Small, color = Theme.Muted)
+                    MoreRecall(model, Modifier.padding(top = 16.dp))
+                }
             }
         }
         today.upNext?.let { item("up-next") { Column(Modifier.padding(top = Theme.Gap)) { UpNextCard(model, it) } } }
@@ -123,23 +139,56 @@ fun TodayScreen(model: AppModel) {
             item("soon") {
                 // With every course turned off there is nothing to draw from, and the way back is choosing some again.
                 CardColumn(Modifier.padding(top = Theme.Gap).testTag(if (set.off) "recall-off" else "recall-soon"), padding = 18.dp) {
-                    T(if (set.off) "Daily recall is off" else "Recall starts soon", TypeStyle.CardTitle, Modifier.padding(bottom = 8.dp), heading = true)
+                    val unfinished = today.unfinished
+                    T(if (set.off) "Daily recall is off" else if (unfinished != null) "Recall in progress" else "Recall starts soon", TypeStyle.CardTitle, Modifier.padding(bottom = 8.dp), heading = true)
                     T(set.lead, TypeStyle.Small, color = Theme.Muted)
-                    if (set.off) PillButton("Choose courses", { model.chooseRecallCourses() }, Modifier.padding(top = 16.dp), tag = "choose-courses")
-                }
-            }
-            if (today.next == null) {
-                item("first") {
-                    CardColumn(Modifier.padding(top = Theme.Gap, bottom = Theme.Gap).testTag("first-course"), padding = 18.dp) {
-                        T("Start your first course", TypeStyle.CardTitle, Modifier.padding(bottom = 14.dp), heading = true)
-                        PillButton("Plan a course", { model.show(Tab.City) }, tag = "plan-course")
+                    if (set.off) {
+                        // An older Worker has no curricula, and the courses are switches on You.
+                        PillButton("Choose courses", { if (set.source != null) model.open(Route.Curricula) else model.show(Tab.You) }, Modifier.padding(top = 16.dp), tag = "choose-courses")
+                    } else if (unfinished != null) {
+                        recall.error?.let { ErrorText(it, Modifier.padding(top = 14.dp).semantics { liveRegion = LiveRegionMode.Polite }, tag = "recall-error") }
+                        PillButton("Carry on", { model.carryOn(unfinished.session) }, Modifier.padding(top = 16.dp), enabled = !recall.busy, tag = "today-carry-on")
                     }
-                }
-                items(today.picks, key = { "pick-${it.id}" }) { course ->
-                    Column(Modifier.padding(bottom = Theme.Gap)) { LibraryCard(model, course) }
                 }
             }
         }
+        if (next == null && today.unfinished == null) {
+            item("first") {
+                CardColumn(Modifier.padding(top = Theme.Gap, bottom = Theme.Gap).testTag("first-course"), padding = 18.dp) {
+                    T(if (empty) "Start your first course" else "Start another course", TypeStyle.CardTitle, Modifier.padding(bottom = 14.dp), heading = true)
+                    PillButton("Plan a course", { model.show(Tab.City) }, tag = "plan-course")
+                }
+            }
+        }
+        items(today.picks, key = { "pick-${it.id}" }) { course ->
+            Column(Modifier.padding(bottom = Theme.Gap)) { LibraryCard(model, course) }
+        }
+    }
+}
+
+/** Five more recall questions, once today's are done. */
+@Composable
+private fun MoreRecall(model: AppModel, modifier: Modifier = Modifier) {
+    val recall = model.recall
+    PillButton(if (recall.busy) "Adding..." else "5 more recall", { recall.more() }, modifier, kind = Pill.Ink, enabled = !recall.busy, padding = 20.dp, tag = "today-more")
+}
+
+/** What daily recall draws from. It opens the curricula, where that can be changed. */
+@Composable
+private fun RecallingFrom(model: AppModel, source: RecallSource) {
+    Row(
+        Modifier.padding(bottom = 18.dp).testTag("recall-source").fillMaxWidth()
+            .background(Theme.Surface, RoundedCornerShape(Theme.InsetRadius))
+            .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Button) { model.open(Route.Curricula) }
+            .heightIn(min = 48.dp).padding(horizontal = 18.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            T("Recalling from", TypeStyle.Small, color = Theme.Muted)
+            T(plain(source.label), TypeStyle.SmallMedium, Modifier.testTag("recall-source-label"))
+        }
+        T("Change", TypeStyle.Small, underline = true)
     }
 }
 
@@ -193,7 +242,7 @@ fun RecallQuestionBody(model: AppModel, question: RecallQuestion, result: Answer
                 }
             }
         } else if (result != null) {
-            T(result.response, TypeStyle.Small, Modifier.fillMaxWidth().background(if (onInk) Theme.Surface else Theme.Ink, androidx.compose.foundation.shape.RoundedCornerShape(Theme.InsetRadius)).padding(horizontal = 16.dp, vertical = 14.dp))
+            T(result.response, TypeStyle.Small, Modifier.fillMaxWidth().background(if (onInk) Theme.Surface else Theme.Ink, RoundedCornerShape(Theme.InsetRadius)).padding(horizontal = 16.dp, vertical = 14.dp))
         } else {
             TextArea(recall.shortAnswer, { recall.shortAnswer = it }, "Answer in your own words, in a sentence or three.", label = "Your answer", limit = 4000, tag = "recall-short-answer", onInk = onInk)
         }
@@ -203,7 +252,6 @@ fun RecallQuestionBody(model: AppModel, question: RecallQuestion, result: Answer
 /** The course to carry on with. `progress` adds the bar toward today's count, and `more` the button for five more recall questions. */
 @Composable
 private fun ContinueCard(model: AppModel, next: Today.ContinueCard, progress: Streak.Progress?, more: Boolean) {
-    val recall = model.recall
     CardColumn(Modifier.testTag("continue-card"), padding = 18.dp) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Thumb(model, model.city.building(next.course.art), large = true)
@@ -222,7 +270,7 @@ private fun ContinueCard(model: AppModel, next: Today.ContinueCard, progress: St
         }
         Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             PillButton("Continue", { model.open(Route.Course(next.course.id)) }, Modifier.weight(1f), fullWidth = true, tag = "continue-course")
-            if (more) PillButton(if (recall.busy) "Adding..." else "5 more recall", { recall.more() }, kind = Pill.Ink, enabled = !recall.busy, padding = 20.dp, tag = "today-more")
+            if (more) MoreRecall(model)
         }
     }
 }
