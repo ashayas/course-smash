@@ -358,7 +358,7 @@ function wholeGrowth(text: string): Growth | null {
   return growthOf(bound ? bound[1]! : plain);
 }
 
-const RECURRENCE = /T\(n\)\s*=\s*(\d*)\s*T\(n\s*([/−-])\s*(\d+)\)\s*\+\s*(?:[OΘ]\()?\s*(1|n\^2|n²|n|log n)(?!\)?\s*(?:[\d^(²³√·×*/+−-]|(?:log|lg|ln|sqrt|n)(?![a-z])))(?!\w)/u;
+const RECURRENCE = /T\(n\)\s*=\s*(\d*)\s*T\(n\s*([/−-])\s*(\d+)\)\s*\+\s*(?:[OΘ]\()?\s*(1|n\^2|n²|n|log n)(?!\)?\s*(?:[\d^(²³√·×*/+!−-]|\.\d|(?:log|lg|ln|sqrt|n)(?![a-z])))(?!\w)/u;
 function recurrenceIn(text: string): Visual | null {
   const m = plainOf(text).match(RECURRENCE);
   if (!m) return null;

@@ -334,10 +334,10 @@ function toTex(tokens: Token[]): string {
 const script = (mark: string, value: string) => `${mark}${value.length === 1 ? value : `{${value}}`}`;
 
 // Formulas, `code`, links, and Windows paths (C:\temp\new, \\server\share).
-const PROTECTED = /\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]|`[^`\n]+`|https?:\/\/\S+|\b[A-Za-z]:\\\S*|(?<![^\s])\\\\[A-Za-z][\w.-]+\\[\w$.\\-]+/g;
+const PROTECTED = /\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]|```[\s\S]*?```|`[^`\n]+`|https?:\/\/\S+|\b[A-Za-z]:\\\S*|(?<![^\s"'(])\\\\[A-Za-z][\w.-]+\\[\w$.\\-]+/g;
 
 /** Code, links and paths: never math, whatever is in them. Backslashes that JSON doubled ("\\\\alpha\\\\beta") are not a path. */
-const LITERAL = /`[^`\n]+`|https?:\/\/\S+|\b[A-Za-z]:\\(?!\\)\S*|(?<![^\s])\\\\[A-Za-z][\w.-]+\\(?!\\)[\w$.\\-]+/g;
+const LITERAL = /```[\s\S]*?```|`[^`\n]+`|https?:\/\/\S+|\b[A-Za-z]:\\(?!\\)\S*|(?<![^\s"'(])\\\\[A-Za-z][\w.-]+\\(?!\\)[\w$.\\-]+/g;
 
 /** Rewrites the plain text between formulas, code and links, or between whatever `keep` finds. */
 function eachPlain(text: string, rewrite: (plain: string) => string, keep = PROTECTED) {
@@ -441,8 +441,11 @@ export function normalizeMath(text: string): string {
   return normalizeTexts([text])[0]!;
 }
 
+const LONGEST = 8000;
 /** Texts that belong together: a question's prompt, options and reference. Each comes back rewritten, or as it was. */
 export function normalizeTexts(texts: string[], debug = false): string[] {
+  // Far longer than any question. Reading it could take too long for one request.
+  if (texts.some((text) => text.length > LONGEST)) return texts;
   const sources = texts.map((text) => eachPlain(text, repairEscapes, LITERAL));
   let current = sources.map((text) => {
     const first = eachPlain(text, dollars, LITERAL);
@@ -458,11 +461,20 @@ export function normalizeTexts(texts: string[], debug = false): string[] {
     current = next;
   }
   if (debug) return current;
-  return current.map((text, i) => oneLine(sameContent(sources[i]!, text) && !cutsANumber(sources[i]!, text) ? text : sources[i]!));
+  return current.map((text, i) => finish(sameContent(sources[i]!, text) && !cutsANumber(sources[i]!, text) ? text : sources[i]!));
 }
 
-/** The clients read an inline formula on one line, and a line break in LaTeX is only a space. */
-const oneLine = (text: string) => (text.includes("\n") ? text.replace(/`[^`\n]+`|\\\([\s\S]+?\\\)/g, (m) => (m[0] === "`" ? m : m.replace(/\s*\n\s*/g, " "))) : text);
+/**
+ * The last touches inside formulas, whoever wrote their delimiters. 2^31 and x^-1 raise only one character in LaTeX,
+ * so what was meant gets braces. The clients read an inline formula on one line, so line breaks become spaces, and a
+ * LaTeX comment, which would then hide the rest, goes.
+ */
+const finish = (text: string) =>
+  text.replace(/```[\s\S]*?```|`[^`\n]+`|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]/g, (m) => {
+    if (m[0] === "`") return m;
+    const tex = m.replace(/([\^_])([-−+]?\d+\.\d+|[-−+]?\d{2,}|[-−+]\d|[-−](?:[A-Za-z]|\\[A-Za-z]+))/g, "$1{$2}");
+    return m[1] === "(" ? tex.replace(/(?<!\\)%[^\n]*\n/g, "\n").replace(/\s*\n\s*/g, " ") : tex;
+  });
 /** Whether a rewrite ended or began a formula in the middle of a number, which would change its value. */
 const cutsANumber = (before: string, after: string) => {
   const cuts = (text: string) => text.match(/\\\)[.,]?\d|\d[.,]?\\\(/g)?.length ?? 0;
@@ -481,8 +493,9 @@ export function showQuestion(q: Partial<Shown> & { prompt: string }): Shown {
   const key = JSON.stringify(source);
   let view = shown.get(key);
   if (!view) {
-    // The verdict's text can't change how the question reads, so the options stay as they were when it was asked.
-    view = source.feedback === null ? normalizeQuestion(source) : { ...showQuestion({ ...source, feedback: null }), feedback: normalizeQuestion(source).feedback };
+    // The prompt and options are read on their own, so they look the same when the question is asked, when it is
+    // recalled and with its verdict, whatever else comes along each time.
+    view = { ...normalizeQuestion(source), ...normalizeQuestion({ prompt: source.prompt, options: source.options }) };
     if (shown.size >= 500) shown.delete(shown.keys().next().value!);
     shown.set(key, view);
   }

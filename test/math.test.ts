@@ -197,7 +197,7 @@ test("a power is never cut in the middle of its number", () => {
 });
 
 test("code and paths keep their dollars and backslashes, and one pass is enough", () => {
-  for (const text of ["Run `$x^2$` in the shell.", r`Open \\alpha\docs now.`, r`Copy C:\temp\new there.`, "Match `\\\\(x\\\\)` exactly."]) assert.equal(normalizeMath(text), text);
+  for (const text of ["Run `$x^2$` in the shell.", r`Open \\alpha\docs now.`, r`Copy C:\temp\new there.`, "Match `\\\\(x\\\\)` exactly.", "Run:\n```bash\necho $x^2$\n```", r`Open "\\alpha\docs" now.`]) assert.equal(normalizeMath(text), text);
   const once = normalizeMath(r`It is \\\\(x^2\\\\) here.`);
   assert.equal(once, r`It is \(x^2\) here.`);
   assert.equal(normalizeMath(once), once);
@@ -207,11 +207,12 @@ test("an inline formula is always on one line, as the clients read it", () => {
   for (const text of ["x = x²\n+ 1", "So \\(a +\nb\\) holds."]) assert.ok(!/\\\([^)]*\n/.test(normalizeMath(text)), JSON.stringify(normalizeMath(text)));
 });
 
-test("a very long list of formulas is read in linear time", () => {
-  const long = "x², ".repeat(20_000) + "x²";
+test("a long list of formulas is read quickly, and a far longer one is left alone", () => {
+  const long = "x², ".repeat(1900) + "x²";
   const start = performance.now();
-  normalizeMath(long);
-  assert.ok(performance.now() - start < 3000, `${performance.now() - start} ms`);
+  assert.notEqual(normalizeMath(long), long);
+  assert.ok(performance.now() - start < 1000, `${performance.now() - start} ms`);
+  assert.equal(normalizeMath(long.repeat(20)), long.repeat(20));
 });
 
 test("the verdict's text never changes how the options read", () => {
@@ -223,10 +224,25 @@ test("a recursion tree is only drawn for work it can show", () => {
   const drawn = (prompt: string) => explainVisual({ prompt, options: null, correct_index: null, reference: null })?.type ?? null;
   assert.equal(drawn("Solve T(n)=2T(n/2)+n."), "recursion_tree");
   assert.equal(drawn("Solve T(n) = 2T(n/2) + O(n), then compare."), "recursion_tree");
-  for (const work of ["n log n", "O(n log n)", "O(n) * log n", "n^3", "n - 1", "n·log n"]) assert.notEqual(drawn(`Solve T(n)=2T(n/2)+${work} by hand.`), "recursion_tree", work);
+  for (const work of ["n log n", "O(n log n)", "O(n) * log n", "n^3", "n - 1", "n·log n", "n^2.5", "n!", "1.5"]) assert.notEqual(drawn(`Solve T(n)=2T(n/2)+${work} by hand.`), "recursion_tree", work);
 });
 
 test("a drawing's label is never cut inside a character", () => {
   const { figure } = drawVisual(parseVisual({ type: "array", values: ["12345😀", "9"] })!);
   assert.doesNotThrow(() => encodeURIComponent(figure!));
+});
+
+test("a power keeps its whole exponent, whichever delimiters were used", () => {
+  assert.equal(normalizeMath("It holds $2^31$ bytes."), r`It holds \(2^{31}\) bytes.`);
+  assert.equal(normalizeMath("So $x^-1.5$ falls."), r`So \(x^{-1.5}\) falls.`);
+  assert.equal(normalizeMath(r`So \(e^-x + a_12\) and \(x^2 + 2^{10}\).`), r`So \(e^{-x} + a_{12}\) and \(x^2 + 2^{10}\).`);
+});
+
+test("a LaTeX comment does not hide what follows it", () => {
+  assert.equal(normalizeMath("So \\(a + % first\nb\\) holds."), r`So \(a + b\) holds.`);
+});
+
+test("the options read the same with and without the reference", () => {
+  const q = { prompt: "Which is half?", options: ["x / 2", "x / 3", "x", "2"] };
+  assert.deepEqual(showQuestion({ ...q, reference: "Use x²." }).options, showQuestion(q).options);
 });
