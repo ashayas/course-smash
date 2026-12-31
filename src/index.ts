@@ -1,10 +1,10 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { AnswerError, advance, advanceWaiting, answerQuestion, catalogCourse, catalogMisses, courseView, createCourse, deleteCourse, learnerStats, listCatalog, listCourses, listTopics, setCourseIcon, similarCatalogCourses, startCatalogCourse } from "./agent";
+import { AnswerError, advance, advanceWaiting, answerQuestion, catalogCourse, catalogMisses, courseView, createCourse, learnerStats, listCatalog, listCourses, listTopics, setCourseIcon, similarCatalogCourses, startCatalogCourse } from "./agent";
 import { authenticate, authenticateBasic, clearedSessionCookie, ownerOf, sessionCookie, sessionToken, sessionUser } from "./auth";
 import { type EmbedMessage, consume, sweep } from "./embeddings";
 import { IconSchema } from "./icon";
 import { createMcpServer } from "./mcp";
-import { answerRecall, changeRecallSettings, courseRecall, curriculaView, moreRecall, NothingPassed, recallSettings, removeCurriculum, saveCurriculum, skipRecall, skipRecallDay, startCourseRecall, startCurriculumRecall, today, yourCatalogCourse } from "./recall";
+import { answerRecall, changeRecallSettings, courseRecall, curriculaView, moreRecall, NothingPassed, recallSettings, removeCourse, removeCurriculum, saveCurriculum, skipRecall, skipRecallDay, startCourseRecall, startCurriculumRecall, today, yourCatalogCourse } from "./recall";
 import { appConfig, filterCatalog, withInsights } from "./views";
 
 const PUBLIC_PATHS = new Set(["/login", "/styles.css", "/favicon.svg", "/login.js", "/login-city.js", "/city.js", "/og.png", "/privacy", "/support", "/press"]);
@@ -207,7 +207,7 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, path
       return view ? json({ ...view, recall: await courseRecall(env, owner, id, zone) }) : json({ error: "Course not found." }, 404);
     }
     if (!course[2] && method === "DELETE") {
-      await deleteCourse(env, id, owner);
+      await removeCourse(env, owner, id, zone);
       return json({ ok: true });
     }
     if (course[2] && method === "POST") {

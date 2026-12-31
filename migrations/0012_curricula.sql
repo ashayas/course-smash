@@ -26,3 +26,6 @@ ALTER TABLE learners ADD COLUMN curriculum_id TEXT REFERENCES curricula(id) ON D
 -- ordinary one-course sessions. `title` is the name the group was started under. Both are NULL otherwise.
 ALTER TABLE recall_sessions ADD COLUMN group_id TEXT;
 ALTER TABLE recall_sessions ADD COLUMN title TEXT;
+
+-- 1 once the learner has answered or skipped the last open question of the day's set. A change of source leaves that day alone.
+ALTER TABLE learner_days ADD COLUMN recall_done INTEGER NOT NULL DEFAULT 0;
