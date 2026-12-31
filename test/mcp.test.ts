@@ -373,7 +373,7 @@ test("a session over a curriculum or picked courses shows no key, and can be car
   for (const args of [{}, { course_id: "c1", course_ids: ["c1"] }]) assert.match(await refuse("start_recall_session", args), /exactly one/);
   const { saved_curriculum_id: id } = await call("save_curriculum", { name: "Both", course_ids: ["c1", "wide-course"] });
   const started = await call("start_recall_session", { curriculum_id: id });
-  assert.deepEqual([started.recall.scope, started.recall.draws_from.label], ["curriculum", "Both"]);
+  assert.deepEqual([started.recall.scope, started.recall.draws_from], ["curriculum", { label: "Both" }]);
   assert.ok(!keys(started).some((k) => /correct_(index|option)|reference|source_url|concept/.test(k)));
   const { session_id, question } = started.recall;
   const { correct_index } = await findRow(env, question.question_id);
@@ -397,4 +397,45 @@ test("nothing passed names the course to carry on with, and accounts are kept ap
   for (const [tool, args] of [["start_recall_session", { curriculum_id: id }], ["save_curriculum", { curriculum_id: id, name: "mine" }], ["delete_curriculum", { curriculum_id: id }], ["update_recall_settings", { draw_from: id }]] as const) {
     assert.match(await ben.refuse(tool, args), /doesn't exist/);
   }
+});
+
+test("save_curriculum refuses what it can't save, and clears a name or the daily source when asked", async () => {
+  const env = makeEnv();
+  await wideCourse(env, 4);
+  const { call, refuse } = await connect(env);
+  await refuse("save_curriculum", { curriculum_id: "", name: "Exam", course_ids: ["wide-course"], use_for_daily_recall: true });
+  assert.match(await refuse("save_curriculum", { name: "Exam" }), /Send course_ids/);
+  assert.equal((await rows(env, "SELECT id FROM curricula")).length, 0);
+  const { saved_curriculum_id: id } = await call("save_curriculum", { name: "Exam", course_ids: ["wide-course"], use_for_daily_recall: true });
+  const plain = await call("save_curriculum", { curriculum_id: id, name: "", use_for_daily_recall: false });
+  assert.deepEqual([plain.curricula[0].name, plain.daily_recall_draws_from.curriculum_id], [null, null]);
+  // One that has lost its last course can't be the source, by either tool.
+  await env.DB.prepare("DELETE FROM courses WHERE id = 'wide-course'").run();
+  assert.match(await refuse("save_curriculum", { curriculum_id: id, name: "Kept?", use_for_daily_recall: true }), /no courses left/);
+  assert.match(await refuse("update_recall_settings", { draw_from: id }), /no courses left/);
+  assert.equal((await call("list_curricula")).curricula[0].name, null);
+});
+
+test("sessions: five more, taken over by a later one, another day, another account", async () => {
+  const env = makeEnv();
+  await usualLearner(env, Date.now() - 10 * DAY);
+  await wideCourse(env, 14);
+  const { call, refuse } = await connect(env);
+  const first = await call("start_recall_session", { course_ids: ["wide-course"] });
+  const id = first.recall.session_id;
+  assert.equal((await call("more_recall_questions", { session_id: id })).recall.progress.total, 14);
+  await getLearner(env, "ben", ZONE);
+  const ben = await connect(env, "ben");
+  assert.match(await ben.refuse("start_recall_session", { session_id: id }), /doesn't exist/);
+  assert.match(await ben.refuse("more_recall_questions", { session_id: id }), /doesn't exist/);
+  assert.match(await ben.refuse("start_recall_session", { course_ids: ["wide-course"] }), /your own courses/);
+  assert.match(await ben.refuse("save_curriculum", { course_ids: ["wide-course"] }), /your own courses/);
+  assert.match(await ben.refuse("answer_recall_question", { question_id: first.recall.question.question_id, response: "A" }), /doesn't exist/);
+
+  await call("start_recall_session", { course_id: "wide-course" });
+  const left = await call("start_recall_session", { session_id: id });
+  assert.deepEqual([left.recall.status, left.recall.question], ["empty", null]);
+  assert.match(left.recall.message, /moved to one you started later/);
+  await env.DB.prepare("UPDATE recall_sessions SET day = '2020-01-01'").run();
+  assert.match(await refuse("start_recall_session", { session_id: id }), /another day/);
 });

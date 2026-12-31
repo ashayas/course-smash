@@ -460,7 +460,9 @@ async function recallView(env: Env, learner: Learner, rows: SetRow[], courses: C
     ? `Nothing in ${source.label} has been passed yet. Pass a module in one of its courses and its ideas come back here.` : null;
   // The words under the heading are written here, so the web app and both phone apps say the same thing.
   const lead = {
-    empty: off
+    empty: session
+      ? "Nothing is left in this recall. Its questions moved to one you started later, or their course was deleted."
+      : off
       ? OFF
       : nothingPassed ?? (inSession
         ? "Your ideas due today are in the recall you started. Finish it, and anything left comes back here."
@@ -785,7 +787,7 @@ export async function moreRecall(env: Env, owner: string | null, zone?: string |
     const start = (await env.DB.prepare("SELECT COALESCE(MAX(position) + 1, 0) AS n FROM recall_questions WHERE session_id IN (SELECT value FROM json_each(?))").bind(partIds(session)).first<{ n: number }>())!.n;
     const day = await currentDay(env, learner, now);
     // A session belongs to the day it was started on, so it isn't extended into the next one.
-    if (session.day !== day) throw new AnswerError("That recall session was on another day. Tap Recall to start a new one.", 409);
+    if (session.day !== day) throw new AnswerError("That recall session was on another day. Start a new one.", 409);
     await addToSet(env, learner.owner, session.day, start, await pick(env, learner, owner, day, now, MORE, rows, { courses: sessionCourses(session), fresh: false }), now, session);
     return state(env, learner, owner, now, undefined, session);
   }
@@ -980,14 +982,16 @@ export async function curriculaView(env: Env, owner: string | null, zone?: strin
   };
 }
 
+const NO_COURSES_LEFT = "That curriculum has no courses left. Add some to it first.";
 type Saving = CurriculumChange & { daily?: unknown };
 
 /** Save a new curriculum (`id` null) or change one. `daily: true` also makes it the source of daily recall. */
 export async function saveCurriculum(env: Env, owner: string | null, id: string | null, change: Saving, zone?: string | null, now = Date.now()) {
   if (change.daily !== undefined && typeof change.daily !== "boolean") throw new AnswerError("Pick one of the choices on the screen.", 400);
+  if (id !== null && change.daily === true && change.course_ids === undefined && !(await findCurriculum(env, owner, id)).course_ids.length) throw new AnswerError(NO_COURSES_LEFT, 409);
   const learner = await getLearner(env, owner, zone, now);
   const was = await dailySource(env, owner);
-  if (id) await updateCurriculum(env, owner, id, change, now);
+  if (id !== null) await updateCurriculum(env, owner, id, change, now);
   const saved = id ?? (await createCurriculum(env, owner, change, now));
   // Written only when asked for, so renaming a curriculum can't undo a choice made in another tab.
   if (change.daily === true) await setDailySource(env, owner, saved);
@@ -1084,7 +1088,7 @@ export async function changeRecallSettings(env: Env, owner: string | null, chang
   const choices = change.recall_courses === undefined ? [] : await checkRecallCourses(env, owner, change.recall_courses);
   if (!choices) throw new AnswerError("Pick from your own courses.", 400);
   const source = change.recall_source;
-  if (typeof source === "string" && !(await findCurriculum(env, owner, source)).course_ids.length) throw new AnswerError("That curriculum has no courses left.", 409);
+  if (typeof source === "string" && !(await findCurriculum(env, owner, source)).course_ids.length) throw new AnswerError(NO_COURSES_LEFT, 409);
   if (source !== undefined && source !== null && typeof source !== "string") throw new AnswerError("Pick one of the choices on the screen.", 400);
   const learner = await getLearner(env, owner, zone);
   if (!(await saveSettings(env, learner, change))) throw new AnswerError("Pick one of the choices on the screen.", 400);

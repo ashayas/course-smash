@@ -37,7 +37,8 @@ function recallForModel(recall: Recall) {
   // A skipped day has no question to ask until the skip is undone.
   const q = status === "skipped" ? null : recall.question;
   return {
-    status, message: lead, scope, draws_from: { curriculum_id: source.id, label: source.label }, session_id: session, course_id,
+    status, message: lead, scope, // A session is named by what it was started on, which can be a curriculum, picked courses or one course.
+    draws_from: scope === "day" ? { curriculum_id: source.id, label: source.label } : { label: source.label }, session_id: session, course_id,
     progress: { total, answered, correct, left: marks.filter((m) => m === "open").length, marks },
     more_available,
     question: q && {
@@ -60,7 +61,7 @@ const unfinishedForModel = (unfinished: TodayView["unfinished"]) => unfinished &
 
 function curriculaForModel({ source, unfinished, all, curricula, groups }: Awaited<ReturnType<typeof curriculaView>>) {
   const row = ({ label, courses, course_ids, daily, recall }: typeof all) =>
-    ({ label, courses, course_ids, used_for_daily_recall: daily, can_recall_now: recall.available, detail: recall.available ? recall.label : recall.reason, next_course: recall.next && { course_id: recall.next.id, title: recall.next.title } });
+    ({ label, courses, course_ids, used_for_daily_recall: daily, has_ideas_to_recall: recall.available, detail: recall.available ? recall.label : recall.reason, next_course: recall.next && { course_id: recall.next.id, title: recall.next.title } });
   return {
     daily_recall_draws_from: { curriculum_id: source.id, label: source.label },
     unfinished_session: unfinishedForModel(unfinished),
@@ -282,13 +283,13 @@ export function createMcpServer(env: Env, owner: string | null): McpServer {
     {
       description:
         "Recall outside today's set. Send exactly one of: course_id for one course, curriculum_id for a saved curriculum, course_ids for several courses without saving them, or session_id to carry on with an unfinished session from today. " +
-        "Starting the same one again carries on with it. Draws only on passed modules, and its answers count toward the day and the streak. " +
+        "Starting the same one again carries on with it. Starting one on courses that overlap another unfinished session takes those courses' open questions out of the other, so if the learner has an unfinished session, ask whether to carry on with it first. Draws only on passed modules, and its answers count toward the day and the streak. " +
         `Returns the first question; answer and skip with the same tools as daily recall. ${RECALL_RULES}`,
       inputSchema: {
-        course_id: z.string().optional().describe("The learner's course id, from list_courses"),
-        curriculum_id: z.string().optional().describe("From list_curricula"),
+        course_id: z.string().min(1).optional().describe("The learner's course id, from list_courses"),
+        curriculum_id: z.string().min(1).optional().describe("From list_curricula"),
         course_ids: z.array(z.string()).min(1).max(99).optional().describe("The learner's course ids, to recall together this once"),
-        session_id: z.string().optional().describe("unfinished_session.session_id from get_daily_recall or list_curricula"),
+        session_id: z.string().min(1).optional().describe("unfinished_session.session_id from get_daily_recall or list_curricula"),
       },
     },
     async ({ course_id, curriculum_id, course_ids, session_id }) => attempt(async () => {
@@ -302,7 +303,7 @@ export function createMcpServer(env: Env, owner: string | null): McpServer {
     "list_curricula",
     {
       description:
-        "The learner's curricula: sets of their own courses to recall together. Shows what daily recall draws from (one curriculum, or all courses), whether each can be recalled now and if not why, any unfinished session, " +
+        "The learner's curricula: sets of their own courses to recall together. Shows what daily recall draws from (one curriculum, or all courses), whether each has ideas to recall and if not why (start_recall_session can still refuse when today's set already holds them all), any unfinished session, " +
         "and all their courses under their topics, to pick from.",
     },
     async () => attempt(async () => curriculaForModel(await curriculaView(env, owner))),
@@ -315,13 +316,14 @@ export function createMcpServer(env: Env, owner: string | null): McpServer {
         "Save a new curriculum from courses the learner picked, or change one by sending its curriculum_id. When changing one, anything left out stays as it is, and course_ids replaces the whole list. " +
         "Confirm the courses with the learner first unless they named them. Returns the saved curriculum_id and the list as list_curricula does.",
       inputSchema: {
-        curriculum_id: z.string().optional().describe("The curriculum to change. Leave out to make a new one."),
+        curriculum_id: z.string().min(1).optional().describe("The curriculum to change. Leave out to make a new one."),
         name: z.string().max(60).optional().describe("Optional. Without a name it is shown by its courses. An empty name removes it."),
         course_ids: z.array(z.string()).min(1).max(99).optional().describe("The learner's course ids, from list_curricula or list_courses. Needed for a new one."),
         use_for_daily_recall: z.boolean().optional().describe("true to make daily recall draw from it, false to go back to all courses if it does now. Only when the learner asks."),
       },
     },
     async ({ curriculum_id, name, course_ids, use_for_daily_recall }) => attempt(async () => {
+      if (curriculum_id === undefined && course_ids === undefined) throw new AnswerError("Send course_ids: a new curriculum needs at least one course.", 400);
       const { id, ...view } = await saveCurriculum(env, owner, curriculum_id ?? null, { name, course_ids, daily: use_for_daily_recall });
       return { saved_curriculum_id: id, ...curriculaForModel(view) };
     }),
