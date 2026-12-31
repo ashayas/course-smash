@@ -336,10 +336,13 @@ const script = (mark: string, value: string) => `${mark}${value.length === 1 ? v
 // Formulas, `code`, links, and Windows paths (C:\temp\new, \\server\share).
 const PROTECTED = /\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]|`[^`\n]+`|https?:\/\/\S+|\b[A-Za-z]:\\\S*|(?<![^\s])\\\\[A-Za-z][\w.-]+\\[\w$.\\-]+/g;
 
-/** Rewrites the plain text between formulas, code and links. */
-function eachPlain(text: string, rewrite: (plain: string) => string) {
+/** Code, links and paths: never math, whatever is in them. Backslashes that JSON doubled ("\\\\alpha\\\\beta") are not a path. */
+const LITERAL = /`[^`\n]+`|https?:\/\/\S+|\b[A-Za-z]:\\(?!\\)\S*|(?<![^\s])\\\\[A-Za-z][\w.-]+\\(?!\\)[\w$.\\-]+/g;
+
+/** Rewrites the plain text between formulas, code and links, or between whatever `keep` finds. */
+function eachPlain(text: string, rewrite: (plain: string) => string, keep = PROTECTED) {
   let out = "", last = 0;
-  for (const m of text.matchAll(PROTECTED)) {
+  for (const m of text.matchAll(keep)) {
     out += rewrite(text.slice(last, m.index)) + m[0];
     last = m.index + m[0].length;
   }
@@ -440,9 +443,9 @@ export function normalizeMath(text: string): string {
 
 /** Texts that belong together: a question's prompt, options and reference. Each comes back rewritten, or as it was. */
 export function normalizeTexts(texts: string[], debug = false): string[] {
-  const sources = texts.map(repairEscapes);
+  const sources = texts.map((text) => eachPlain(text, repairEscapes, LITERAL));
   let current = sources.map((text) => {
-    const first = dollars(text);
+    const first = eachPlain(text, dollars, LITERAL);
     if (isBareFormula(first)) return `\\(${first.trim()}\\)`;
     return pass(eachPlain(first, (plain) => wrapFormulas(plain.replace(/(\d)\\%/g, "$1%"))), null);
   });
@@ -455,8 +458,16 @@ export function normalizeTexts(texts: string[], debug = false): string[] {
     current = next;
   }
   if (debug) return current;
-  return current.map((text, i) => (sameContent(sources[i]!, text) ? text : sources[i]!));
+  return current.map((text, i) => oneLine(sameContent(sources[i]!, text) && !cutsANumber(sources[i]!, text) ? text : sources[i]!));
 }
+
+/** The clients read an inline formula on one line, and a line break in LaTeX is only a space. */
+const oneLine = (text: string) => (text.includes("\n") ? text.replace(/`[^`\n]+`|\\\([\s\S]+?\\\)/g, (m) => (m[0] === "`" ? m : m.replace(/\s*\n\s*/g, " "))) : text);
+/** Whether a rewrite ended or began a formula in the middle of a number, which would change its value. */
+const cutsANumber = (before: string, after: string) => {
+  const cuts = (text: string) => text.match(/\\\)[.,]?\d|\d[.,]?\\\(/g)?.length ?? 0;
+  return cuts(after) > cuts(before);
+};
 
 /** What a learner reads of one question. `feedback` is the verdict's text. The answer they gave is theirs, and never here. */
 type Shown = { prompt: string; options: string[] | null; reference: string | null; why: string | null; feedback: string | null };
@@ -470,7 +481,8 @@ export function showQuestion(q: Partial<Shown> & { prompt: string }): Shown {
   const key = JSON.stringify(source);
   let view = shown.get(key);
   if (!view) {
-    view = normalizeQuestion(source);
+    // The verdict's text can't change how the question reads, so the options stay as they were when it was asked.
+    view = source.feedback === null ? normalizeQuestion(source) : { ...showQuestion({ ...source, feedback: null }), feedback: normalizeQuestion(source).feedback };
     if (shown.size >= 500) shown.delete(shown.keys().next().value!);
     shown.set(key, view);
   }

@@ -93,8 +93,20 @@ function fitMath() {
   }
 }
 new MutationObserver(fitMath).observe(app, { childList: true, subtree: true });
-new ResizeObserver(fitMath).observe(app);
-document.fonts?.addEventListener?.("loadingdone", fitMath);
+// A new width, or the fonts coming in, can make room for a form that didn't fit before. Only the width counts: fitting
+// a formula changes the page's height, and that must not start it again.
+function refitMath() {
+  for (const span of app.querySelectorAll(".option-math .math-inline[data-lone]")) delete span.dataset.lone;
+  for (const span of app.querySelectorAll(".math-wrapped")) {
+    if (!displayTex.has(span)) continue;
+    span.classList.remove("math-wrapped");
+    typeset(displayTex.get(span), span, true);
+  }
+  fitMath();
+}
+let fittedWidth = 0;
+new ResizeObserver(() => { if (app.clientWidth !== fittedWidth) { fittedWidth = app.clientWidth; refitMath(); } }).observe(app);
+document.fonts?.addEventListener?.("loadingdone", refitMath);
 
 // Figures are SVG, drawn by a model or built from data, sanitized on the server and shown through <img>, where SVG can't run scripts.
 function figureView(q, fallbackAlt = "Diagram for this question") {

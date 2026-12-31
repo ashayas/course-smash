@@ -25,7 +25,7 @@ type Work = (typeof WORKS)[number];
 
 const escape = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const attr = (text: string) => escape(text).replace(/"/g, "&quot;");
-const cell = (value: unknown, max = 24) => (typeof value === "string" || typeof value === "number" ? String(value).trim().slice(0, max) : null);
+const cell = (value: unknown, max = 24) => (typeof value === "string" || typeof value === "number" ? [...String(value).trim().replace(/\p{Cs}/gu, "")].slice(0, max).join("") : null);
 const whole = (value: unknown, min: number, max: number) => (typeof value === "number" && Number.isInteger(value) && value >= min && value <= max ? value : null);
 
 const SUPERSCRIPT: Record<string, string> = { "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", n: "ⁿ", k: "ᵏ", "-": "⁻" };
@@ -358,7 +358,7 @@ function wholeGrowth(text: string): Growth | null {
   return growthOf(bound ? bound[1]! : plain);
 }
 
-const RECURRENCE = /T\(n\)\s*=\s*(\d*)\s*T\(n\s*([/−-])\s*(\d+)\)\s*\+\s*(?:[OΘ]\()?\s*(1|n\^2|n²|n|log n)\s*\)?(?![\w^])/u;
+const RECURRENCE = /T\(n\)\s*=\s*(\d*)\s*T\(n\s*([/−-])\s*(\d+)\)\s*\+\s*(?:[OΘ]\()?\s*(1|n\^2|n²|n|log n)(?!\)?\s*(?:[\d^(²³√·×*/+−-]|(?:log|lg|ln|sqrt|n)(?![a-z])))(?!\w)/u;
 function recurrenceIn(text: string): Visual | null {
   const m = plainOf(text).match(RECURRENCE);
   if (!m) return null;

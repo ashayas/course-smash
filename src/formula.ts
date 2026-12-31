@@ -113,7 +113,7 @@ function scriptEnd(text: string, at: number, raised: boolean) {
     return inner ? at + inner.text.length : -1;
   }
   if (raised && rest[0] === "(") return groupEnd(text, at, "(", ")");
-  const plain = (raised ? /^(?:[-−+]?\d+(?![\w.]*[A-Za-z_])|[A-Za-zα-ωϕϵΑ-Ω*′'∞](?![A-Za-z0-9_]))/u : /^(?:\d+(?![A-Za-z_])|[A-Za-zα-ωϕϵΑ-Ω∞](?![A-Za-z0-9]))/u).exec(rest);
+  const plain = (raised ? /^(?:[-−+]?\d+(?:\.\d+)?(?![\w.]*[A-Za-z_])(?!\.?\d)|[A-Za-zα-ωϕϵΑ-Ω*′'∞](?![A-Za-z0-9_]))/u : /^(?:\d+(?![A-Za-z_])|[A-Za-zα-ωϕϵΑ-Ω∞](?![A-Za-z0-9]))/u).exec(rest);
   return plain ? at + plain[0].length : -1;
 }
 
@@ -326,11 +326,18 @@ const PATTERNS = /\b(?:grep|sed|awk|regex|regexp|regular expression|escape seque
 export function wrapFormulas(text: string): string {
   if (!/=|[\\^_√∑∏∫∇∂∈∉⊂⊆⊇∪∩∝≡≪≫⋅∘⊙⊗⊕↦∀∃∅ℓℝℕℤℚℂ𝔼‖²³¹⁰-ⁿ₀-₎ᵀᵏᵐᵢⱼₖₘₜₓ]/u.test(text)) return text;
   const pieces = read(text, PATTERNS.test(text));
+  // How many brackets are open at each piece, counted from the last piece that ends a formula.
+  const depths: number[] = [];
+  let open = 0;
+  for (const p of pieces) {
+    depths.push(open);
+    open = p.kind === "stop" ? 0 : open + (p.kind === "open" ? 1 : p.kind === "close" ? -1 : 0);
+  }
   let out = "", done = 0;
   const copy = (to: number) => { out += pieces.slice(done, to).map((p) => p.text).join(""); done = to; };
   let from = 0;
   for (let i = 0; i <= pieces.length; i++) {
-    if (i < pieces.length && !breaks(pieces, i)) continue;
+    if (i < pieces.length && !breaks(pieces, i, depths[i]!)) continue;
     let start = from;
     from = i + 1;
     // A stretch can hold more than one formula once a stray bracket cuts it.
@@ -349,15 +356,13 @@ export function wrapFormulas(text: string): string {
   return out;
 }
 
-/** Whether a formula can't run through this piece. */
-function breaks(all: Piece[], i: number) {
+/** Whether a formula can't run through this piece. `depth` is how many brackets are open there. */
+function breaks(all: Piece[], i: number, depth: number) {
   const p = all[i]!;
   if (p.kind === "stop") return true;
   const near = (from: number, step: number) => (all[from]?.kind === "space" ? all[from + step] : all[from]);
   if (p.kind === "comma") {
     // In a list: (1, 2), {1, 2, 3}, or x_1, …, x_n. Not between two parts of a sentence.
-    let depth = 0;
-    for (let k = i - 1; k >= 0 && all[k]!.kind !== "stop"; k--) depth += all[k]!.kind === "open" ? 1 : all[k]!.kind === "close" ? -1 : 0;
     return depth <= 0 && near(i + 1, 1)?.kind !== "dots" && near(i - 1, -1)?.kind !== "dots";
   }
   if (p.kind === "pair") {
@@ -379,7 +384,13 @@ function breaks(all: Piece[], i: number) {
 export function isExpression(text: string) {
   if (text.length > 120 || /\\[([]/.test(text)) return false;
   const pieces = read(text.trim(), false);
-  return pieces.every((p, i) => !breaks(pieces, i)) && pieces.some((p) => p.kind === "op") && pieces.some((p) => p.kind === "var") && bars(pieces) &&
+  let depth = 0;
+  const runs = pieces.every((p, i) => {
+    if (breaks(pieces, i, depth)) return false;
+    depth += p.kind === "open" ? 1 : p.kind === "close" ? -1 : 0;
+    return true;
+  });
+  return runs && pieces.some((p) => p.kind === "op") && pieces.some((p) => p.kind === "var") && bars(pieces) &&
     !pieces.some((p, i) => ["num", "close"].includes(p.kind) && pieces[i + 1]?.kind === "space" && ["var", "pair"].includes(pieces[i + 2]?.kind ?? "")) && !!tidy(pieces, 0, pieces.length) && String(tidy(pieces, 0, pieces.length)) === `0,${pieces.length}`;
 }
 export const expression = (text: string) => `\\(${write(read(text.trim(), false)).trim()}\\)`;
@@ -412,7 +423,7 @@ export function repairEscapes(text: string) {
       .replace(/\n(?=abla|eq(?![a-z])|otin)/g, "\\n");
   }
   if (text.includes("\\\\") && !text.includes("\\begin")) {
-    text = text.replace(/\\\\(?=([A-Za-z]+)|[()[\]{}|])/g, (m, name?: string) => (name === undefined || COMMANDS.has(name) ? "\\" : m));
+    text = text.replace(/\\{2,}(?=([A-Za-z]+)|[()[\]{}|])/g, (m, name?: string) => (name === undefined || COMMANDS.has(name) ? "\\" : m));
   }
   return text;
 }

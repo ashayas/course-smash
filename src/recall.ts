@@ -517,12 +517,13 @@ async function findRow(env: Env, key: string, id: string) {
   return row;
 }
 
-/** What a client that takes answers as letters needs before it submits one: the options, and whether it is closed. */
+/** What a client that takes answers as letters needs before it submits one: the options as stored and as the learner reads them, and whether it is closed. */
 export async function recallChoices(env: Env, owner: string | null, id: string) {
   const row = await findRow(env, ownerKey(owner), id);
   // A course question can be answered on the course screen first, which closes it here only on the next read.
   const inCourse = row.course_question_id && (await env.DB.prepare("SELECT 1 FROM answers WHERE question_id = ?").bind(row.course_question_id).first());
-  return { options: row.options ? (JSON.parse(row.options) as string[]) : null, answered: row.status === "answered" || Boolean(inCourse) };
+  const options = optionsOf(row.options);
+  return { options, shown: showQuestion({ ...row, options, feedback: null }).options, answered: row.status === "answered" || Boolean(inCourse) };
 }
 
 const findSession = (env: Env, key: string, id: string | null) =>
@@ -531,8 +532,9 @@ const findSession = (env: Env, key: string, id: string | null) =>
 const revealAttempt = (row: SetRow, attempt: Attempt) => {
   const options = optionsOf(row.options);
   const text = showQuestion({ ...row, options, feedback: attempt.feedback });
+  const chosen = options ? options.indexOf(attempt.response) : -1;
   return {
-    question_id: row.id, response: text.options?.[options!.indexOf(attempt.response)] ?? attempt.response, verdict: attempt.verdict, score: attempt.score, confidence: attempt.confidence,
+    question_id: row.id, chosen_index: chosen < 0 ? null : chosen, response: text.options?.[chosen] ?? attempt.response, verdict: attempt.verdict, score: attempt.score, confidence: attempt.confidence,
     error_type: attempt.error_type, feedback: text.feedback, correct_index: row.correct_index, reference: text.reference, source_url: row.source_url,
     ...explainFigure({ prompt: row.prompt, options, correct_index: row.correct_index, reference: row.reference }),
   };

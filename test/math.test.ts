@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { normalizeMath, normalizeQuestion, sameContent } from "../src/math";
+import { normalizeMath, normalizeQuestion, sameContent, showQuestion } from "../src/math";
 import { sanitizeSvg } from "../src/figure";
 import { drawVisual, explainFigure, explainVisual, parseVisual, prettyMath } from "../src/schematic";
 import { answerQuestion, courseView } from "../src/agent";
@@ -189,4 +189,44 @@ test("a question stored as raw LaTeX is served typeset, in a course and in recal
 
   const kept = (await env.DB.prepare("SELECT DISTINCT prompt FROM questions").all<{ prompt: string }>()).results;
   assert.deepEqual(kept.map((k) => k.prompt), [bare.raw!.prompt]);
+});
+
+test("a power is never cut in the middle of its number", () => {
+  assert.equal(normalizeMath("It decays as x^-1.5 here."), r`It decays as \(x^{-1.5}\) here.`);
+  for (const text of ["x^-1.5", "n^2.81", "O(n^2.81)", "e^{-0.5}", "2^-1.5 + 1", "x^1.5.2"]) assert.ok(!/\\\)[.,]?\d/.test(normalizeMath(text)), normalizeMath(text));
+});
+
+test("code and paths keep their dollars and backslashes, and one pass is enough", () => {
+  for (const text of ["Run `$x^2$` in the shell.", r`Open \\alpha\docs now.`, r`Copy C:\temp\new there.`, "Match `\\\\(x\\\\)` exactly."]) assert.equal(normalizeMath(text), text);
+  const once = normalizeMath(r`It is \\\\(x^2\\\\) here.`);
+  assert.equal(once, r`It is \(x^2\) here.`);
+  assert.equal(normalizeMath(once), once);
+});
+
+test("an inline formula is always on one line, as the clients read it", () => {
+  for (const text of ["x = x²\n+ 1", "So \\(a +\nb\\) holds."]) assert.ok(!/\\\([^)]*\n/.test(normalizeMath(text)), JSON.stringify(normalizeMath(text)));
+});
+
+test("a very long list of formulas is read in linear time", () => {
+  const long = "x², ".repeat(20_000) + "x²";
+  const start = performance.now();
+  normalizeMath(long);
+  assert.ok(performance.now() - start < 3000, `${performance.now() - start} ms`);
+});
+
+test("the verdict's text never changes how the options read", () => {
+  const q = { prompt: "Which one grows with n?", options: ["n", "m", "k", "j"], reference: "It is n." };
+  assert.deepEqual(showQuestion({ ...q, feedback: r`Since \(n\) grows.` }).options, showQuestion(q).options);
+});
+
+test("a recursion tree is only drawn for work it can show", () => {
+  const drawn = (prompt: string) => explainVisual({ prompt, options: null, correct_index: null, reference: null })?.type ?? null;
+  assert.equal(drawn("Solve T(n)=2T(n/2)+n."), "recursion_tree");
+  assert.equal(drawn("Solve T(n) = 2T(n/2) + O(n), then compare."), "recursion_tree");
+  for (const work of ["n log n", "O(n log n)", "O(n) * log n", "n^3", "n - 1", "n·log n"]) assert.notEqual(drawn(`Solve T(n)=2T(n/2)+${work} by hand.`), "recursion_tree", work);
+});
+
+test("a drawing's label is never cut inside a character", () => {
+  const { figure } = drawVisual(parseVisual({ type: "array", values: ["12345😀", "9"] })!);
+  assert.doesNotThrow(() => encodeURIComponent(figure!));
 });

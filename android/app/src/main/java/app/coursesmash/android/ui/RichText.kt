@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,6 +27,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.delay
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -79,13 +81,16 @@ private fun MathText(source: String, style: TypeStyle, color: Color, modifier: M
     val colour = "#%06X".format(color.toArgb() and 0xFFFFFF)
 
     // The height follows the content once the fonts are in. Until then the text's place is held by its plain form,
-    // unseen, which is close to the same height, so the screen barely moves when the formulas arrive.
+    // which is close to the same height, so the screen barely moves when the formulas arrive. It is unseen at first,
+    // so nothing flickers. On a slow phone, or if the web view never answers, it shows, so the text is never missing.
     var height by remember(page) { mutableStateOf(knownHeights[page]) }
     var ready by remember(page) { mutableStateOf(false) }
+    var late by remember(page) { mutableStateOf(false) }
+    LaunchedEffect(page) { delay(350); late = true }
     val known = height
 
     Box(modifier.fillMaxWidth().semantics { contentDescription = words; if (heading) heading() }) {
-        if (known == null) T(words, style, Modifier.alpha(0f).clearAndSetSemantics {})
+        if (!ready) T(words, style, Modifier.alpha(if (late) 1f else 0f).clearAndSetSemantics {}, color = color)
         AndroidView(
             modifier = (if (known == null) Modifier.matchParentSize() else Modifier.fillMaxWidth().height(known.dp))
                 .alpha(if (ready) 1f else 0f)
@@ -97,6 +102,9 @@ private fun MathText(source: String, style: TypeStyle, color: Color, modifier: M
                     settings.allowContentAccess = false
                     settings.blockNetworkLoads = true
                     settings.textZoom = 100
+                    // A very wide matrix is shrunk as far as it takes to fit, so no smallest size may stop it.
+                    settings.minimumFontSize = 1
+                    settings.minimumLogicalFontSize = 1
                     setBackgroundColor(AndroidColor.TRANSPARENT)
                     // No software layer: Android 16's web view draws one squeezed sideways once the view's height has changed.
                     isVerticalScrollBarEnabled = false

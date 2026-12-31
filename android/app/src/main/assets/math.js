@@ -9,8 +9,6 @@
   const FLOOR = 0.7;
   /** How far a formula on its own is shrunk to stay on one line, before it wraps instead. */
   const ONE_LINE = 0.8;
-  /** Nothing is ever made smaller than this, whatever its width. */
-  const SMALLEST = 0.45;
 
   const typeset = (tex, span, display) => {
     try {
@@ -97,7 +95,7 @@
       // A piece that can't break and is wider than the line (a wide matrix, a long fraction) is shrunk until it fits.
       // The web view takes no touches, so there is no scrolling sideways, and nothing may be cut off.
       const widest = Math.max(0, ...pieces(f.span));
-      if (widest > width) scale(f.span, Math.max(SMALLEST, width / widest));
+      if (widest > width) scale(f.span, width / widest);
     }
     report();
   };

@@ -857,10 +857,12 @@ export class AnswerError extends Error {
 function reveal(question: Question, answer: Answer) {
   const options = optionsOf(question.options);
   const text = showQuestion({ ...question, options, feedback: answer.feedback });
+  const chosen = options ? options.indexOf(answer.response) : -1;
   return {
     question_id: question.id,
+    chosen_index: chosen < 0 ? null : chosen,
     // A choice reads as it does in the options. A short answer is shown as the learner typed it.
-    response: text.options?.[options!.indexOf(answer.response)] ?? answer.response,
+    response: text.options?.[chosen] ?? answer.response,
     verdict: answer.verdict,
     score: answer.score,
     confidence: answer.confidence,
