@@ -226,7 +226,7 @@ test("a recursion tree is only drawn for work it can show", () => {
   assert.equal(drawn("Solve T(n)=2T(n/2)+n."), "recursion_tree");
   assert.equal(drawn("Solve T(n) = 2T(n/2) + O(n), then compare."), "recursion_tree");
   for (const text of ["What does T(n) = T(n-1) + n solve to?", r`Solve \(T(n) = 2T(n/2) + \Theta(n)\)`, "T(n) = T(n/2) + 1"]) assert.equal(drawn(text), "recursion_tree", text);
-  for (const work of ["n log n", "O(n log n)", "O(n) * log n", "n^3", "n - 1", "n·log n", "n^2.5", "n!", "1.5", "n⁴", "nⁿ", r`n \ln n`, "n (log n)", "n x"]) assert.notEqual(drawn(`Solve T(n)=2T(n/2)+${work} by hand.`), "recursion_tree", work);
+  for (const work of ["n log n", "O(n log n)", "O(n) * log n", "n^3", "n - 1", "n·log n", "n^2.5", "n!", "1.5", "n⁴", "nⁿ", r`n \ln n`, "n (log n)", "n x", "n mod 2"]) assert.notEqual(drawn(`Solve T(n)=2T(n/2)+${work} by hand.`), "recursion_tree", work);
 });
 
 test("a drawing's label is never cut inside a character", () => {
@@ -284,6 +284,15 @@ test("code without backticks, and a pattern's own backslashes, are left alone", 
 test("a root covers all of what follows it", () => {
   assert.equal(normalizeMath("The value √−1 is imaginary."), r`The value \(\sqrt{-1}\) is imaginary.`);
   assert.equal(normalizeMath(r`\(√2 + \sqrt12 + \sqrt(n+1) + \sqrt{3} + \sqrt[3]{8}\)`), r`\(\sqrt{2} + \sqrt{12} + \sqrt{n+1} + \sqrt{3} + \sqrt[3]{8}\)`);
+});
+
+test("a root covers nested brackets", () => {
+  assert.equal(normalizeMath(r`\(√(1+(x+1)) + \sqrt(a + \sqrt(b))\)`), r`\(\sqrt{1+(x+1)} + \sqrt{a + \sqrt{b}}\)`);
+});
+
+test("^ stays as typed where it is a language's XOR", () => {
+  for (const text of ["In Python, what is 2^3?", "What does a^b give in C?", "The bitwise XOR of x and y is x^y."]) assert.equal(normalizeMath(text), text);
+  assert.deepEqual(normalizeQuestion({ prompt: "What is 2^3 in Python?", options: ["2^3 is 8", "1"] }).options, ["2^3 is 8", "1"]);
 });
 
 test("literal text inside a formula stays literal", () => {

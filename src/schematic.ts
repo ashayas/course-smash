@@ -359,7 +359,7 @@ function wholeGrowth(text: string): Growth | null {
 }
 
 // The work has to be all there is: what follows it is the end, punctuation or a word, never more of the formula.
-const RECURRENCE = /T\(n\)\s*=\s*(\d*)\s*T\(n\s*([/−-])\s*(\d+)\)\s*\+\s*(?:[OΘ]\()?\s*(1|n\^2|n²|n|log n)(?=\)?(?:\s*$|\s*[.,;:?](?!\d)|\s+(?!(?:log|lg|ln|sqrt|exp|times)\b)[A-Za-z]{2}))/u;
+const RECURRENCE = /T\(n\)\s*=\s*(\d*)\s*T\(n\s*([/−-])\s*(\d+)\)\s*\+\s*(?:[OΘ]\()?\s*(1|n\^2|n²|n|log n)(?=\)?(?:\s*$|\s*[.,;:?](?!\d)|\s+(?!(?:log|lg|ln|sqrt|exp|times|mod|plus|minus|over)\b)[A-Za-z]{2}))/u;
 function recurrenceIn(text: string): Visual | null {
   const m = plainOf(text).match(RECURRENCE);
   if (!m) return null;

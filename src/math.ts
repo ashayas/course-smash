@@ -6,7 +6,7 @@
 // It never changes meaning: sameContent() checks that the letters and digits of a text are the same, in the
 // same order, before and after, and every caller keeps the original when they are not.
 
-import { COMMANDS, GREEK, LOWERED, RAISED, expression, isBareFormula, isExpression, repairEscapes, spellSymbols, wrapFormulas } from "./formula";
+import { COMMANDS, GREEK, LOWERED, RAISED, expression, groupEnd, isBareFormula, isExpression, repairEscapes, spellSymbols, wrapFormulas } from "./formula";
 
 const SYMBOL: Record<string, string> = {
   "≤": "\\le ", "≥": "\\ge ", "≠": "\\ne ", "≈": "\\approx ", "×": "\\times ", "·": "\\cdot ", "−": "-", "∞": "\\infty ", "∈": "\\in ",
@@ -447,7 +447,9 @@ export function normalizeTexts(texts: string[], debug = false): string[] {
   // Far longer than any question. Reading it could take too long for one request.
   if (texts.some((text) => text.length > LONGEST)) return texts;
   const sources = texts.map((text) => eachPlain(text, repairEscapes, LITERAL));
-  const code = sources.map(isCode);
+  // Where ^ is an operator of a language, 2^3 is 1 and not 8, in a prompt that asks about it and in its options.
+  const xor = XOR.test(sources[0] ?? "") && /\w\s?\^\s?\w/.test(sources[0]!);
+  const code = sources.map((text) => isCode(text) || (xor && !/\\[A-Za-z(\[]/.test(text)));
   let current = sources.map((text, i) => {
     if (code[i]) return text;
     const first = eachPlain(text, dollars, LITERAL);
@@ -469,7 +471,23 @@ export function normalizeTexts(texts: string[], debug = false): string[] {
 const AXIS = String.raw`[-+=<>]|\\(?:cdot|times|oplus|otimes|cup|cap|le|ge|leq|geq|to)(?![A-Za-z])`;
 const DOTS = new RegExp(String.raw`(?<before>(?:${AXIS})\s*)?\\dots(?![A-Za-z])(?=(?<after>\s*(?:${AXIS}))?)`, "g");
 /** \sqrt takes one character unless it has braces: \sqrt12 is the root of 1, then a 2. */
-const roots = (tex: string) => tex.replace(/\\sqrt\s*(?:([-−]?(?:\d+(?:\.\d+)?|[A-Za-z](?![A-Za-z])))|\(([^()]*)\))/g, (_, one?: string, group?: string) => `\\sqrt{${one ?? group}}`);
+const roots = (tex: string) => {
+  let out = "", last = 0;
+  for (const m of tex.matchAll(/\\sqrt\s*(?:([-−]?(?:\d+(?:\.\d+)?|[A-Za-z](?![A-Za-z])))|\()/g)) {
+    if (m.index < last) continue;
+    let end = m.index + m[0].length;
+    let body = m[1];
+    if (body === undefined) {
+      const close = groupEnd(tex, end - 1, "(", ")");
+      if (close < 0) continue;
+      body = roots(tex.slice(end, close - 1));
+      end = close;
+    }
+    out += `${tex.slice(last, m.index)}\\sqrt{${body}}`;
+    last = end;
+  }
+  return out + tex.slice(last);
+};
 /**
  * \dots and \operatorname as commands every client can set. The iPhone app's typesetter knows neither, and the versions
  * already installed would show their names. Dots sit on the axis next to an operator and on the baseline in a list.
@@ -481,6 +499,7 @@ const plainCommands = (tex: string) =>
 
 /** Lines of a program or a query typed without backticks: "int x = a^b;", "return x_i;", "SELECT a_b FROM t". */
 const CODE = /(?<!\\)\b(?:int|float|double|char|bool|const|unsigned|long)\s+\*?[A-Za-z_]\w*\s*(?:=|;|\[|\()[^;]*;|\breturn\s+(?=[\w ]*[_([\d+*/])[\w.()[\]+*/ -]{1,40};|;\s*(?:$|\n|\})|\bSELECT\s[\s\S]+?\sFROM\s|\bdef \w+\(|\b(?:for|while|if)\s*\([^)]*\)\s*(?:\{|return\b)/;
+const XOR = /\b(?:XOR|xor|[Bb]itwise|caret)\b|\b[Ii]n (?:Python|C|C\+\+|C#|Java|JavaScript|TypeScript|Go|Rust|Ruby|PHP|Swift|Kotlin)(?![\w'])/;
 const isCode = (text: string) => { let plain = ""; eachPlain(text, (part) => { plain += part; return part; }); return CODE.test(plain); };
 
 /** A power or an index of more than one character. A command only when it is a letter: \frac and the like have arguments. */

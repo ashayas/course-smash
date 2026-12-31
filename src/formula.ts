@@ -53,7 +53,7 @@ type Kind = "tex" | "var" | "num" | "op" | "open" | "close" | "bar" | "comma" | 
 type Piece = { kind: Kind; text: string; tex: string; strong?: boolean; plain?: boolean };
 
 /** The index just past the bracket group that starts at `at`, or -1 when it never closes. */
-function groupEnd(text: string, at: number, open = "{", close = "}") {
+export function groupEnd(text: string, at: number, open = "{", close = "}") {
   let depth = 0;
   for (let i = at; i < text.length; i++) {
     if (text[i] === "\\" && open === "{") { i++; continue; }
