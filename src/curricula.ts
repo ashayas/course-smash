@@ -103,11 +103,14 @@ export async function createCurriculum(env: Env, owner: string | null, change: C
 
 /** Change the name, the courses or both. What is left out stays. */
 export async function updateCurriculum(env: Env, owner: string | null, id: string, change: CurriculumChange, now = Date.now()) {
-  const found = await findCurriculum(env, owner, id);
-  const name = change.name === undefined ? found.name : checkName(change.name);
+  await findCurriculum(env, owner, id);
+  const name = change.name === undefined ? null : checkName(change.name);
   const courseIds = change.course_ids === undefined ? null : await checkCourses(env, owner, change.course_ids);
   await env.DB.batch([
-    env.DB.prepare("UPDATE curricula SET name = ?, updated_at = ? WHERE id = ?").bind(name, now, id),
+    // A name that was left out is not read and written back: that could undo a rename arriving at the same moment.
+    change.name === undefined
+      ? env.DB.prepare("UPDATE curricula SET updated_at = ? WHERE id = ?").bind(now, id)
+      : env.DB.prepare("UPDATE curricula SET name = ?, updated_at = ? WHERE id = ?").bind(name, now, id),
     // One that lost all its courses, and with them its place as the source, doesn't take that place back when courses
     // are added to it again.
     ...(courseIds ? [env.DB.prepare("UPDATE learners SET curriculum_id = NULL WHERE curriculum_id = ? AND NOT EXISTS (SELECT 1 FROM curriculum_courses WHERE curriculum_id = ?)").bind(id, id)] : []),

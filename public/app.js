@@ -1129,7 +1129,11 @@ async function startCurriculum(target, button, fail, token = renderToken) {
 }
 const nextLink = (next) => next ? h("a", { href: `#/course/${next.id}` }, `Carry on with ${next.title}`) : null;
 
-/** `draft` is the choice being made in the picker. It is kept when the list above it is drawn again. */
+/**
+ * `draft` is the choice being made in the picker. It is kept when the list above it is drawn again, with the `id` it was
+ * saved under, so trying again after an error changes that curriculum instead of adding another. `saved` is what the
+ * server is known to have.
+ */
 function drawCurricula(data, token, id, draft = { picked: new Set(), name: "", daily: false }) {
   if (!data.groups.length) {
     return mount(app, h("header", { class: "course-head" }, h("div", {}, h("h1", {}, "Curricula"), h("p", {}, "A curriculum is a set of your courses to recall together. Start a course first, then pick it here."))),
@@ -1144,7 +1148,10 @@ function drawCurricula(data, token, id, draft = { picked: new Set(), name: "", d
         h("div", {}, h("h1", {}, all ? "All your courses" : editing.label),
           h("p", {}, all ? "Daily recall uses these unless you choose a curriculum. New courses join by themselves." : "Change the courses or the name. Your courses and their schedule stay as they are.")),
         h("a", { class: "link-button", href: "#/curricula" }, "Close")),
-      curriculumPicker(data, token, editing, all, { picked: new Set(editing.course_ids), name: editing.name ?? "", daily: editing.daily }));
+      curriculumPicker(data, token, editing, all, {
+        picked: new Set(editing.course_ids), name: editing.name ?? "", daily: editing.daily,
+        id: editing.id, saved: { name: editing.name ?? "", course_ids: [...editing.course_ids].sort(), daily: editing.daily },
+      }));
   }
   const error = h("p", { class: "error-text", role: "alert", hidden: true });
   const fail = (e) => { mount(error, e.message, " ", nextLink(e.data?.next)); error.hidden = false; };
@@ -1155,6 +1162,8 @@ function drawCurricula(data, token, id, draft = { picked: new Set(), name: "", d
       await api("/api/settings", { method: "PUT", body: JSON.stringify({ recall_source: sourceId }) });
       const fresh = await api("/api/curricula");
       if (token !== renderToken) return;
+      // The choice just made is the newest one, so the box in the picker follows it and a retry can't undo it.
+      if (draft.saved) draft.daily = draft.saved.daily = fresh.source.id === draft.id;
       drawCurricula(fresh, token, null, draft);
       app.querySelector(`[data-key="${CSS.escape(sourceId ?? "all")}"]`)?.focus();
       live.textContent = `Daily recall draws from ${fresh.source.label}.`;
@@ -1237,21 +1246,21 @@ function curriculumPicker(data, token, editing, all, draft) {
     if (location.hash === "#/curricula") await renderCurricula();
     else location.hash = "#/curricula";
   };
-  // Kept after the first save, so trying again after an error changes that curriculum instead of adding another.
-  let savedId = editing?.id ?? null;
-  let savedDaily = Boolean(editing?.daily);
   const store = async () => {
-    const use = daily.checked;
-    const { id } = await api(savedId ? `/api/curricula/${savedId}` : "/api/curricula", {
-      method: savedId ? "PUT" : "POST", // Sent only when changed, so saving here can't undo a choice made in another tab.
-      body: JSON.stringify({ name: name.value, course_ids: [...picked], ...(use === savedDaily ? {} : { daily: use }) }),
-    });
-    savedDaily = use;
-    return (savedId = id);
+    const now = { name: name.value, course_ids: [...picked].sort(), daily: daily.checked };
+    // A change sends only what changed, so saving here can't undo something changed in another tab or on another device.
+    const change = draft.id ? Object.fromEntries(Object.entries(now).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(draft.saved[k]))) : now;
+    // Until the answer arrives, what the server has for these isn't known, so a try after an error sends them again.
+    if (draft.id) for (const k of Object.keys(change)) delete draft.saved[k];
+    const { id } = await api(draft.id ? `/api/curricula/${draft.id}` : "/api/curricula", { method: draft.id ? "PUT" : "POST", body: JSON.stringify(change) });
+    draft.saved = now;
+    return (draft.id = id);
   };
+  const unsure = new Set(); // Switches sent in a save that failed: the server may have them, so the next save sends them again.
   const save = act("Save", editing ? "" : "button-ink", async () => {
     if (all) {
-      const change = Object.fromEntries(everything.filter((c) => c.included !== picked.has(c.id)).map((c) => [c.id, picked.has(c.id)]));
+      const change = Object.fromEntries(everything.filter((c) => c.included !== picked.has(c.id) || unsure.has(c.id)).map((c) => [c.id, picked.has(c.id)]));
+      for (const id of Object.keys(change)) unsure.add(id);
       await api("/api/settings", { method: "PUT", body: JSON.stringify({ recall_courses: change }) });
     } else {
       await store();
@@ -1263,7 +1272,7 @@ function curriculumPicker(data, token, editing, all, draft) {
   if (!editing) {
     start = act("Recall now", "", async () => {
       // A name or "Use for daily recall" says to keep it, so it is saved on the way.
-      const keep = savedId || name.value.trim() || daily.checked;
+      const keep = draft.id || name.value.trim() || daily.checked;
       const target = keep ? { curriculum_id: await store() } : { course_ids: [...picked] };
       if (token === renderToken) await startCurriculum(target, start, fail, token); // Not if the learner left while it was saving.
     });
