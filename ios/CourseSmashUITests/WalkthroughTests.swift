@@ -182,7 +182,8 @@ final class WalkthroughTests: XCTestCase {
         settle(app.staticTexts["library-count"])
         shot("library-search")
 
-        // A library course: what it covers, then start it.
+        // A library course: what it covers, then start it. On a smaller iPhone its card starts below the fold.
+        XCTAssertTrue(scrollTo(app.buttons["library-card"].firstMatch), "The search found no course")
         app.buttons["library-card"].firstMatch.tap()
         let page = waitForAny([app.buttons["start-course"], app.buttons["library-continue"]], timeout: 30)
         XCTAssertNotNil(page, "The library course page did not open")
@@ -944,9 +945,10 @@ final class WalkthroughTests: XCTestCase {
             if element.exists, !element.frame.minY.isFinite || element.frame.minY <= 150 {
                 app.swipeDown(velocity: .slow)
             } else {
-                // Drag in the page's right gutter, so the drag never lands on a control.
-                let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.985, dy: 0.7))
-                from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.985, dy: 0.4)))
+                // Drag in the page's left gutter, so the drag never lands on a control. In the right one it can take hold of
+                // the scroll indicator, which throws the page back to the top.
+                let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.7))
+                from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.4)))
             }
             if visible() { return true }
         }
