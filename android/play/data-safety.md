@@ -8,7 +8,7 @@ Answers for the Data safety section in Play Console (App content). They match wh
 |---|---|
 | Does your app collect or share any of the required user data types? | Yes |
 | Is all of the user data collected by your app encrypted in transit? | Yes. Release builds only talk to the server over HTTPS. |
-| Do you provide a way for users to request that their data is deleted? | Yes. Deleting a course in the app deletes its questions and answers, and deleting a curriculum deletes its name and its list of courses. Account deletion is by request at https://coursesmash.app/support. |
+| Do you provide a way for users to request that their data is deleted? | Yes. Deleting a course in the app deletes its questions and answers, and deleting a curriculum deletes it and its list of courses. Recall already done from it keeps the name it had, with the learner's answers, until those courses are deleted. Account deletion is by request at https://coursesmash.app/support. |
 | Is any data shared with third parties? | No. Cloudflare hosts the server and runs the AI models as a service provider, which Play does not count as sharing. |
 
 ## Data types

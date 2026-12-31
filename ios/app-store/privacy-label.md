@@ -19,7 +19,7 @@ Nothing else is collected: no contact info, health, financial info, location, co
 
 ## Why these answers
 
-- **User Content** covers curricula from 1.4.0. The server keeps each curriculum's name, which the learner types, and the list of courses in it, until the learner deletes it. The data type was declared already, so `PrivacyInfo.xcprivacy` and the answers in the form don't change.
+- **User Content** covers curricula from 1.4.0. The server keeps each curriculum's name, which the learner types, and the list of courses in it, until the learner deletes it. Recall already done from it keeps the name it had, with the learner's answers, until those courses are deleted. The data type was declared already, so `PrivacyInfo.xcprivacy` and the answers in the form don't change.
 - **Usage Data** is new in 1.2.0. The server keeps a count of answers per day so it can show a streak, and the time the account last called it. Apple's "Product Interaction" covers how a person uses the app, so it is declared, even though both are worked out from answers the app already sends.
 - **Other Data** is new in 1.2.0. Every request carries the time zone's name, and the server keeps it with the account so a day starts and ends when the learner's does. It is a setting, not a location: nothing finer than the zone's name is sent, and the app asks for no location permission. Apple has no data type for it, so it goes under Other Data Types.
 - **Tracking:** none. Nothing is shared with data brokers or used for advertising, and the app has no third-party SDK.
