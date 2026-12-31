@@ -94,6 +94,7 @@ fun CurriculaScreen(model: AppModel) {
         item("head") {
             CurriculaHead("Curricula", "A curriculum is a set of your courses to recall together. Daily recall draws from one choice at a time: all your courses, or one curriculum.")
         }
+        notRefreshed(model)
         item("list") {
             CardColumn(padding = 14.dp) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -127,6 +128,7 @@ fun EditCurriculumScreen(model: AppModel, route: Route.EditCurriculum) {
                 else "Change the courses or the name. Your courses and their schedule stay as they are.",
             )
         }
+        notRefreshed(model)
         picker(model, data, route.id, saved = { model.leave(route) })
     }
 }
@@ -142,7 +144,19 @@ private fun LazyListScope.opening(model: AppModel) = item("opening") {
     }
 }
 
-/** Reads out what a change did, once, on whatever screen the learner is on by then. */
+/** The list on screen is from before, because reading it again failed. */
+private fun LazyListScope.notRefreshed(model: AppModel) {
+    val failure = model.curricula.loadError ?: return
+    item("not-refreshed") {
+        val scope = rememberCoroutineScope()
+        Column(Modifier.padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            ErrorText("${CurriculaModel.OUT_OF_DATE} $failure", tag = "curricula-stale")
+            PillButton("Try again", { scope.launch { model.curricula.load() } }, kind = Pill.Quiet, tag = "try-again")
+        }
+    }
+}
+
+/** Reads out what a change did, or what went wrong, once, on whatever screen the learner is on by then. */
 @Composable
 fun Announce(curricula: CurriculaModel) {
     val view = LocalView.current
@@ -183,7 +197,7 @@ private fun ListRow(title: String, note: String, tag: String, next: @Composable 
 @Composable
 private fun UnfinishedRow(model: AppModel, unfinished: UnfinishedRecall) {
     ListRow(unfinished.label, "Recall you started today · ${unfinished.left}", tag = "unfinished-recall") {
-        Chip("Carry on", { model.curricula.carryOn(unfinished.session) }, minHeight = 48.dp, enabled = !model.recall.busy, onInk = true, tag = "carry-on")
+        Chip("Carry on", { model.curricula.carryOn(unfinished.session) }, minHeight = 48.dp, enabled = !model.recall.busy && !model.curricula.saving, onInk = true, tag = "carry-on")
     }
 }
 
@@ -225,8 +239,8 @@ private fun CurriculumRow(model: AppModel, curriculum: Curriculum) {
 @Composable
 private fun Failed(model: AppModel, place: String) {
     val failure = model.curricula.failure?.takeIf { it.place == place } ?: return
-    Column {
-        ErrorText(failure.message, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, tag = "curricula-error")
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ErrorText(failure.message, tag = "curricula-error")
         CarryOnWith(model, failure.next)
     }
 }
@@ -242,15 +256,20 @@ private fun LazyListScope.picker(model: AppModel, data: Curricula, key: String, 
     item("picker-bar") { PickerBar(model, data, key, saved) }
 }
 
+/** A topic's box: ticked when all its courses are picked, and mixed when only some are. */
+internal fun tickOf(courses: List<String>, picked: Set<String>): ToggleableState = when (courses.count { it in picked }) {
+    0 -> ToggleableState.Off
+    courses.size -> ToggleableState.On
+    else -> ToggleableState.Indeterminate
+}
+
 @Composable
 private fun GroupCard(model: AppModel, group: Curricula.Group, key: String) {
     val curricula = model.curricula
     val picked = curricula.draft(key).now.picked
     val ids = group.courses.map { it.id }
-    val on = ids.count { it in picked }
     CardColumn(Modifier.padding(bottom = Theme.Gap), padding = 14.dp) {
-        val state = if (on == 0) ToggleableState.Off else if (on == ids.size) ToggleableState.On else ToggleableState.Indeterminate
-        TickRow(state, { curricula.toggle(key, ids) }, enabled = !curricula.saving, tag = "pick-group") {
+        TickRow(tickOf(ids, picked), { curricula.toggle(key, ids) }, enabled = !curricula.saving, tag = "pick-group") {
             Column {
                 T(plain(group.title), RowTitle)
                 T(plural(group.courses.size, "course"), TypeStyle.Small, color = Theme.Muted)

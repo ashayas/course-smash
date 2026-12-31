@@ -44,6 +44,7 @@ import app.coursesmash.android.messageOf
 import app.coursesmash.android.ui.Chip
 import app.coursesmash.android.ui.ErrorText
 import app.coursesmash.android.ui.LinkButton
+import app.coursesmash.android.ui.LocalStill
 import app.coursesmash.android.ui.Pill
 import app.coursesmash.android.ui.PillButton
 import app.coursesmash.android.ui.T
@@ -52,6 +53,7 @@ import app.coursesmash.android.ui.Theme
 import app.coursesmash.android.ui.TypeStyle
 import app.coursesmash.android.ui.card
 import app.coursesmash.android.ui.panel
+import app.coursesmash.android.ui.reveal
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -69,6 +71,7 @@ fun HomeScreen(model: AppModel) {
     var catalog by remember { mutableStateOf<Catalog?>(null) }
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
+    val still = LocalStill.current
     val composer = remember { FocusRequester() }
     val focus = LocalFocusManager.current
 
@@ -127,7 +130,7 @@ fun HomeScreen(model: AppModel) {
                     onTapLot = { lot ->
                         val course = lot.toIntOrNull()?.let(shown::getOrNull)
                         if (course != null) model.open(Route.Course(course.id)) else scope.launch {
-                            list.animateScrollToItem(0)
+                            list.reveal(0, still)
                             composer.requestFocus()
                         }
                     },

@@ -761,7 +761,8 @@ class WalkthroughTest {
             waitFor("curricula-title", 20)
         }
 
-        // A topic's box ticks all its courses. With one of several taken out again, it is mixed.
+        // A topic's box ticks all its courses, and taking one out again unticks it. The demo learner has one course per
+        // topic, so the mixed state can't come up here: CurriculaTest covers it.
         val firstGroup = rule.onAllNodesWithTag("pick-group").onFirst()
         scrollTo("pick-group")
         firstGroup.performClick()
@@ -769,9 +770,9 @@ class WalkthroughTest {
         scrollTo("pick-course")
         shot("curricula-topic-ticked")
         tap("pick-course")
-        assertTrue("One course fewer unticks the topic", !isOn("pick-group", first = true))
+        assertTrue("The topic is no longer ticked in full", !isOn("pick-group", first = true))
         Thread.sleep(500)
-        shot("curricula-topic-part")
+        shot("curricula-topic-unticked")
         tap("pick-course")
 
         // Only the Kubernetes course, with a name. The pick outlives a change of tab and the screen being made again.
@@ -803,7 +804,7 @@ class WalkthroughTest {
 
         // Today draws from it.
         press("tab-today")
-        rule.waitUntil(30_000) { exists("recall-source-label") && text("recall-source-label") == name }
+        rule.waitUntil(30_000) { recallingFrom() == name }
         Thread.sleep(1500)
         shot("today-curriculum")
 
@@ -887,8 +888,11 @@ class WalkthroughTest {
         }
 
         press("tab-today")
-        rule.waitUntil(30_000) { exists("recall-source-label") && text("recall-source-label") == before }
+        rule.waitUntil(30_000) { recallingFrom() == before }
     }
+
+    /** What Today says it draws from, or null while it isn't there. The words are inside a row that is one button. */
+    private fun recallingFrom() = if (exists("recall-source")) text("recall-source-label") else null
 
     private fun openCurricula() {
         tap("recall-source")

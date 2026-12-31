@@ -34,8 +34,8 @@ class ApiException(
 
 fun messageOf(error: Throwable): String = (error as? ApiException)?.message ?: ApiException.GENERIC
 
-/** Talks to the Worker's JSON endpoints under /api/. */
-class ApiClient(val baseUrl: String) {
+/** Talks to the Worker's JSON endpoints under /api/. Open so that unit tests can answer the requests themselves. */
+open class ApiClient(val baseUrl: String) {
     /** Set once at launch. Returns the current session token. */
     var token: () -> String? = { null }
 
@@ -70,7 +70,7 @@ class ApiClient(val baseUrl: String) {
 
     fun errorBody(text: String): ErrorBody? = runCatching { json.decodeFromString<ErrorBody>(text) }.getOrNull()
 
-    suspend fun request(method: String, path: String, query: Map<String, String>, body: String?, authorized: Boolean): Pair<Int, String> {
+    open suspend fun request(method: String, path: String, query: Map<String, String>, body: String?, authorized: Boolean): Pair<Int, String> {
         val bearer = if (authorized) token() else null
         val result = withContext(Dispatchers.IO) {
             val search = if (query.isEmpty()) "" else "?" + query.entries.joinToString("&") { "${it.key}=${URLEncoder.encode(it.value, "UTF-8")}" }
@@ -139,11 +139,11 @@ class ApiClient(val baseUrl: String) {
 
     suspend fun curricula(): Curricula = get("/api/curricula")
 
-    /** Makes a curriculum, or changes the one with this `id`. `daily` is left out when it hasn't changed, so saving can't undo a choice made elsewhere. */
-    suspend fun saveCurriculum(id: String?, name: String, courseIds: Collection<String>, daily: Boolean?): Curricula =
+    /** Makes a curriculum, or changes the one with this `id`. What is null hasn't changed and isn't sent, so saving can't undo a change made elsewhere. */
+    suspend fun saveCurriculum(id: String?, name: String?, courseIds: Collection<String>?, daily: Boolean?): Curricula =
         send(if (id == null) "POST" else "PUT", if (id == null) "/api/curricula" else "/api/curricula/$id", buildJsonObject {
-            put("name", name)
-            put("course_ids", array(courseIds))
+            if (name != null) put("name", name)
+            if (courseIds != null) put("course_ids", array(courseIds))
             if (daily != null) put("daily", daily)
         }.toString())
 

@@ -54,20 +54,26 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         api.onUnauthorized = { signOut() }
     }
 
-    fun show(tab: Tab, track: String = "") {
+    /** The learner is going to another screen. A session still opening here must not follow them, and a saved pick is done with. */
+    private fun leaving() {
         recall.abandonStart()
+        if (path.lastOrNull() == Route.Curricula) curricula.leavePicker()
+    }
+
+    fun show(tab: Tab, track: String = "") {
+        leaving()
         libraryTrack = track
         path.clear()
         this.tab = tab
     }
 
     fun open(route: Route) {
-        recall.abandonStart()
+        leaving()
         path.add(route)
     }
 
     fun back() {
-        recall.abandonStart()
+        leaving()
         // Leaving the editor by going back drops what wasn't saved. Changing tab keeps it.
         (path.removeLastOrNull() as? Route.EditCurriculum)?.let { curricula.forget(it.id) }
     }
