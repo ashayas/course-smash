@@ -8,6 +8,8 @@
 # CS_LIBRARY_COURSE (the library course to start) and CS_QUICK=1 (stop after login, Today and the city).
 # CS_KEY_URL (demo data only: the answer-key helper from scripts/demo-keys.mjs, such as http://localhost:8790, so the
 # run scores well; captures named store-* are what the store screenshots are made from).
+# CS_MATH_GALLERY=1 (demo data made with --math only: capture every question of "Algorithms and math", stem and
+# verdict, as math-NN-stem and math-NN-verdict, and nothing else; it needs CS_KEY_URL).
 # The login is only passed to the test runner. It is not written anywhere.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -28,6 +30,7 @@ export TEST_RUNNER_CS_USER="$CS_USER" TEST_RUNNER_CS_PW="$CS_PW" TEST_RUNNER_CS_
 [ -n "${CS_MOTION:-}" ] && export TEST_RUNNER_CS_MOTION="$CS_MOTION"
 [ -n "${CS_QUICK:-}" ] && export TEST_RUNNER_CS_QUICK="$CS_QUICK"
 [ -n "${CS_KEY_URL:-}" ] && export TEST_RUNNER_CS_KEY_URL="$CS_KEY_URL"
+[ -n "${CS_MATH_GALLERY:-}" ] && export TEST_RUNNER_CS_MATH_GALLERY="$CS_MATH_GALLERY"
 xcodebuild test -project CourseSmash.xcodeproj -scheme CourseSmash \
   -destination "platform=iOS Simulator,name=$DEVICE" -derivedDataPath build \
   -only-testing:CourseSmashUITests/WalkthroughTests/testWalkthrough ${CS_XCODEBUILD_FLAGS:--quiet}
