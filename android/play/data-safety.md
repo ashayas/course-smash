@@ -16,7 +16,7 @@ Answers for the Data safety section in Play Console (App content). They match wh
 | Data type | Collected | Shared | Processed ephemerally | Required | Purpose |
 |---|---|---|---|---|---|
 | Personal info: User IDs (the username) | Yes | No | No | Required | App functionality, Account management |
-| App activity: Other user-generated content (what you want to learn, your answers in courses and in daily recall, and your curricula: their names and which of your courses are in them) | Yes | No | No | Required | App functionality, Personalization |
+| App activity: Other user-generated content (what you want to learn, your answers in courses and in any recall, and your curricula: their names and which of your courses are in them) | Yes | No | No | Required | App functionality, Personalization |
 | App activity: App interactions (how many questions you answered on each day, which makes the streak, and when the account was last active) | Yes | No | No | Required | App functionality |
 
 Nothing else that the form asks about is collected: no location, contacts, photos, files, device or advertising IDs, diagnostics or analytics.
