@@ -129,9 +129,9 @@ if (math) {
     const text = math === "raw" ? (sample.raw ?? sample.clean) : sample.clean;
     const visual = math === "clean" && sample.visual ? parseVisual(sample.visual) : null;
     const drawn = visual ? drawVisual(visual) : { figure: null, figure_alt: null };
-    run("INSERT INTO questions (id, course_id, module_id, round, position, kind, prompt, options, correct_index, reference, concept, figure, figure_alt, visual) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    run("INSERT INTO questions (id, course_id, module_id, round, position, kind, prompt, options, correct_index, reference, concept, figure, figure_alt) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       `${id}-q${String(i).padStart(2, "0")}`, id, `${id}-m0`, i, sample.kind ?? "mcq", text.prompt, text.options ? JSON.stringify(text.options) : null, text.options ? sample.answer : null, text.reference, sample.concept,
-      drawn.figure, drawn.figure_alt, visual ? JSON.stringify(visual) : null);
+      drawn.figure, drawn.figure_alt);
   });
 }
 

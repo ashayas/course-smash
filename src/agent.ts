@@ -4,7 +4,7 @@
 import { z } from "zod";
 import { BUILDER_MODEL, FEEDBACK_MODEL, type ClefChoice, decide, graderName, writeJson, writeText } from "./ai";
 import { sanitizeSvg } from "./figure";
-import { normalizeMath, normalizeQuestion } from "./math";
+import { normalizeMath, normalizeQuestion, showQuestion } from "./math";
 import { drawVisual, explainFigure, optionsOf, parseVisual } from "./schematic";
 import { closenessToMisses, forgetBank, libraryQuestionsLike, markBankChanged, nearestCourses } from "./embeddings";
 import { ICON_GUIDE, IconSchema, type Icon, parseIcon } from "./icon";
@@ -272,7 +272,7 @@ export async function catalogMisses(env: Env, id: string) {
   ]);
   return {
     concepts: concepts.results.map((c) => ({ ...c, miss_rate: Math.round((c.missed / c.answered) * 100) / 100 })),
-    questions: questions.results,
+    questions: questions.results.map((q) => ({ ...q, prompt: normalizeMath(q.prompt) })),
   };
 }
 
@@ -410,9 +410,9 @@ async function rateImportance(env: Env, goal: string, title: string, modules: Pl
 }
 
 const INSERT_QUESTION =
-  "INSERT INTO questions (id, course_id, module_id, round, position, kind, prompt, options, correct_index, reference, concept, why, figure, figure_alt, bank_id, source_url, visual) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+  "INSERT INTO questions (id, course_id, module_id, round, position, kind, prompt, options, correct_index, reference, concept, why, figure, figure_alt, bank_id, source_url) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 const INSERT_BANK_QUESTION =
-  "INSERT INTO catalog_questions (id, catalog_module_id, position, tier, kind, prompt, options, correct_index, reference, concept, difficulty, figure, figure_alt, visual, source) VALUES (?, ?, ?, 'reserve', ?, ?, ?, ?, ?, ?, 2, ?, ?, ?, 'generated')";
+  "INSERT INTO catalog_questions (id, catalog_module_id, position, tier, kind, prompt, options, correct_index, reference, concept, difficulty, figure, figure_alt, source) VALUES (?, ?, ?, 'reserve', ?, ?, ?, ?, ?, ?, 2, ?, ?, 'generated')";
 
 /** Models favour certain answer positions, so place the options ourselves. */
 export function placeOptions(options: string[], correctIndex: number) {
@@ -533,7 +533,7 @@ async function saveBankRound(env: Env, course: Course, module: Module, round: nu
     return env.DB.prepare(INSERT_QUESTION).bind(
       crypto.randomUUID(), course.id, module.id, round, i, q.kind, q.prompt,
       placed && JSON.stringify(placed.options), placed?.correctIndex ?? null, q.reference, concept(q.concept), why,
-      q.figure, q.figure_alt, q.id, q.source_url, null,
+      q.figure, q.figure_alt, q.id, q.source_url,
     );
   });
   const message = round === 1
@@ -619,17 +619,16 @@ async function writeFreshRound(env: Env, course: Course, module: Module, round: 
     const drawn = visual && drawVisual(visual);
     const figure = drawn ? drawn.figure : sanitizeSvg(q.figure);
     const figureAlt = drawn ? drawn.figure_alt : figure ? q.figure_alt.trim() || null : null;
-    const visualJson = visual && JSON.stringify(visual);
     const options = placed && JSON.stringify(placed.options);
     const bankId = bankModule ? `${bankModule}--g${crypto.randomUUID().slice(0, 8)}` : null;
     return [
       ...(bankId
-        ? [env.DB.prepare(INSERT_BANK_QUESTION).bind(bankId, bankModule, nextPosition + i, q.kind, q.prompt, options, placed?.correctIndex ?? null, q.reference, concept(q.concept), figure, figureAlt, visualJson)]
+        ? [env.DB.prepare(INSERT_BANK_QUESTION).bind(bankId, bankModule, nextPosition + i, q.kind, q.prompt, options, placed?.correctIndex ?? null, q.reference, concept(q.concept), figure, figureAlt)]
         : []),
       env.DB.prepare(INSERT_QUESTION).bind(
         crypto.randomUUID(), course.id, module.id, round, i, q.kind, q.prompt,
         options, placed?.correctIndex ?? null, q.reference, concept(q.concept), q.why.trim() || null,
-        figure, figureAlt, bankId, null, visualJson,
+        figure, figureAlt, bankId, null,
       ),
     ];
   });
@@ -856,19 +855,22 @@ export class AnswerError extends Error {
 }
 
 function reveal(question: Question, answer: Answer) {
+  const options = optionsOf(question.options);
+  const text = showQuestion({ ...question, options, feedback: answer.feedback });
   return {
     question_id: question.id,
-    response: answer.response,
+    // A choice reads as it does in the options. A short answer is shown as the learner typed it.
+    response: text.options?.[options!.indexOf(answer.response)] ?? answer.response,
     verdict: answer.verdict,
     score: answer.score,
     confidence: answer.confidence,
     error_type: answer.error_type,
-    feedback: answer.feedback,
+    feedback: text.feedback,
     correct_index: question.correct_index,
-    reference: question.reference,
+    reference: text.reference,
     source_url: question.source_url,
     // A drawing that explains the answer, such as growth curves with the right class marked.
-    ...explainFigure({ prompt: question.prompt, options: optionsOf(question.options), correct_index: question.correct_index, reference: question.reference }),
+    ...explainFigure({ prompt: question.prompt, options, correct_index: question.correct_index, reference: question.reference }),
   };
 }
 
@@ -1010,9 +1012,10 @@ export async function courseView(env: Env, id: string, owner: string | null) {
   const pending = activeQuestions.filter((q) => !byQuestion.has(q.id));
   const toClient = (q: Question) => {
     const answer = byQuestion.get(q.id);
+    const text = showQuestion({ ...q, options: optionsOf(q.options), feedback: null });
     return {
-      id: q.id, kind: q.kind, prompt: q.prompt, options: q.options ? JSON.parse(q.options) : null,
-      concept: q.concept, why: q.why, round: q.round, figure: q.figure, figure_alt: q.figure_alt, result: answer ? reveal(q, answer) : null,
+      id: q.id, kind: q.kind, prompt: text.prompt, options: text.options,
+      concept: q.concept, why: text.why, round: q.round, figure: q.figure, figure_alt: q.figure_alt, result: answer ? reveal(q, answer) : null,
     };
   };
   return {

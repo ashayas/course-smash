@@ -5,7 +5,24 @@
 // `visual` is data for a drawing in the question; `explains` names the drawing expected with the verdict.
 const r = String.raw;
 
+const NORM_PROMPT = r`Which expression correctly gives the Euclidean norm of a vector \(v = (v_1, v_2, \dots, v_n)\) in \(\mathbb{R}^n\)?`;
+const NORM_OPTIONS = [r`\|v\| = \sqrt{v_1 + v_2 + \dots + v_n}`, r`\|v\| = \sqrt{v_1^2 + v_2^2 + \dots + v_n^2}`, r`\|v\| = \max\{|v_1|, |v_2|, \dots, |v_n|\}`, r`\|v\| = |v_1| + |v_2| + \dots + |v_n|`];
+
 export const SAMPLES = [
+  // The question from the learner's screenshot, as it was stored: an agent-written follow-up whose options are bare LaTeX.
+  {
+    id: "norm-bare", type: "whole options in LaTeX with no delimiters", concept: "euclidean norm", answer: 1,
+    raw: {
+      prompt: "Which expression correctly gives the Euclidean norm of a vector v = (v₁, v₂, ..., vₙ) in ℝⁿ?",
+      options: NORM_OPTIONS,
+      reference: r`The Euclidean norm is \|v\| = \sqrt{v_1^2 + v_2^2 + \dots + v_n^2}, the square root of the sum of the squared components.`,
+    },
+    clean: {
+      prompt: NORM_PROMPT,
+      options: NORM_OPTIONS.map((option) => `\\(${option}\\)`),
+      reference: r`The Euclidean norm is \(\|v\| = \sqrt{v_1^2 + v_2^2 + \dots + v_n^2}\), the square root of the sum of the squared components.`,
+    },
+  },
   {
     id: "tight-bound", type: "asymptotic notation in options", concept: "tight bounds", answer: 2,
     raw: {

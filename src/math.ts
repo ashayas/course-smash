@@ -6,26 +6,15 @@
 // It never changes meaning: sameContent() checks that the letters and digits of a text are the same, in the
 // same order, before and after, and every caller keeps the original when they are not.
 
-const GREEK: Record<string, string> = {
-  α: "alpha", β: "beta", γ: "gamma", δ: "delta", ε: "epsilon", ζ: "zeta", η: "eta", θ: "theta", κ: "kappa", λ: "lambda", ν: "nu", ξ: "xi",
-  π: "pi", ρ: "rho", σ: "sigma", τ: "tau", φ: "phi", χ: "chi", ψ: "psi", ω: "omega",
-  Γ: "Gamma", Δ: "Delta", Θ: "Theta", Λ: "Lambda", Σ: "Sigma", Φ: "Phi", Ψ: "Psi", Ω: "Omega",
-};
+import { COMMANDS, GREEK, LOWERED, RAISED, expression, isBareFormula, isExpression, repairEscapes, wrapFormulas } from "./formula";
+
 const SYMBOL: Record<string, string> = {
   "≤": "\\le ", "≥": "\\ge ", "≠": "\\ne ", "≈": "\\approx ", "×": "\\times ", "·": "\\cdot ", "−": "-", "∞": "\\infty ", "∈": "\\in ",
   ℝ: "\\mathbb{R}", ℕ: "\\mathbb{N}", ℤ: "\\mathbb{Z}", ℚ: "\\mathbb{Q}", "∑": "\\sum ", "√": "\\sqrt ",
 };
-const RAISED: Record<string, string> = { "⁰": "0", "¹": "1", "²": "2", "³": "3", "⁴": "4", "⁵": "5", "⁶": "6", "⁷": "7", "⁸": "8", "⁹": "9", "ⁿ": "n", "ⁱ": "i", "⁺": "+", "⁻": "-", "ᵏ": "k", "ᵐ": "m", "ᵀ": "T" };
-const LOWERED: Record<string, string> = { "₀": "0", "₁": "1", "₂": "2", "₃": "3", "₄": "4", "₅": "5", "₆": "6", "₇": "7", "₈": "8", "₉": "9", "ₙ": "n", "ᵢ": "i", "ⱼ": "j", "ₖ": "k", "ₘ": "m", "ₜ": "t", "ₓ": "x", "₊": "+", "₋": "-" };
 const UP = Object.keys(RAISED).join("");
 const DOWN = Object.keys(LOWERED).join("");
 const FUNCTIONS = new Set(["log", "lg", "ln", "sqrt", "min", "max"]);
-// Backslash words that are LaTeX. "C:\Users", "\n" and "\u0436" are not.
-const COMMANDS = new Set(
-  ("frac tfrac dfrac sqrt sum prod int cdot times div pm le ge leq geq ne neq approx sim propto infty log ln lg exp min max mathbb mathbf mathrm mathcal text " +
-    "begin end left right dots ldots cdots to in notin subset cup cap forall exists partial nabla bar hat vec top ell lceil rceil lfloor rfloor lVert rVert " +
-    "binom quad qquad circ angle " + Object.values(GREEK).join(" ")).split(" "),
-);
 const HEADS = new Set(["O", "Θ", "Ω", "o", "ω"]);
 
 type Kind = "var" | "num" | "coef" | "op" | "open" | "close" | "comma" | "dots" | "space" | "func" | "tex" | "brace" | "sym" | "bar" | "word" | "other";
@@ -54,7 +43,7 @@ function tokenize(text: string): Token[] {
   for (const m of text.matchAll(TOKEN)) {
     const g = m.groups!;
     const t = m[0];
-    if (g.tex) out.push(/^\\[A-Za-z]/.test(t) && !COMMANDS.has(t.slice(1)) ? { kind: "other", text: t } : { kind: "tex", text: t, trigger: true });
+    if (g.tex) out.push({ kind: "other", text: t }); // formula.ts has already taken what is LaTeX.
     else if (g.ident) {
       // x_i and v_1 are variables with a subscript. top_p, max_tokens, n_ctx and log2 are not.
       const sub = t.match(/^([A-Za-z])_([A-Za-z0-9]|\{[^{}]*\})$/);
@@ -158,7 +147,7 @@ function mathInside(tokens: Token[], from: number, to: number) {
 const isSingleArgument = (tokens: Token[], from: number, to: number) => to - from <= 5;
 
 /** Whether a token can be part of a formula. */
-function mathy(tokens: Token[], i: number, depth: number, texMode: boolean) {
+function mathy(tokens: Token[], i: number, depth: number) {
   const t = tokens[i]!;
   switch (t.kind) {
     case "var": case "num": case "coef": case "op": case "open": case "close": case "func": case "tex": case "sym": case "dots":
@@ -166,7 +155,7 @@ function mathy(tokens: Token[], i: number, depth: number, texMode: boolean) {
     case "comma":
       return depth > 0;
     case "brace":
-      return texMode || tokens[i - 1]?.text === "^" || tokens[i - 1]?.text === "_" || depth > 0;
+      return tokens[i - 1]?.text === "^" || tokens[i - 1]?.text === "_" || depth > 0;
     case "bar":
       return depth > 0;
     case "word":
@@ -180,7 +169,6 @@ function mathy(tokens: Token[], i: number, depth: number, texMode: boolean) {
 
 /** Grows a formula out from a trigger token. Returns the first and last token of it. */
 function grow(tokens: Token[], at: number): [number, number] {
-  const texMode = tokens[at]!.kind === "tex";
   // A trigger inside brackets that hold nothing but math takes the whole group: (v₁, v₂, …, vₙ).
   let low = at, high = at;
   for (;;) {
@@ -210,13 +198,13 @@ function grow(tokens: Token[], at: number): [number, number] {
     const t = tokens[i]!;
     if (t.kind === "space") {
       const a = tokens[i - 1], b = tokens[i + 1];
-      if (!b || !mathy(tokens, i + 1, depth + braces, texMode)) break;
+      if (!b || !mathy(tokens, i + 1, depth + braces)) break;
       // Two things side by side with no operator between them are prose, except around a function name (n log n).
       const juxtaposed = a && ATOM_END.has(a.kind) && ATOM_START.has(b.kind) && b.kind !== "open";
-      if (juxtaposed && depth + braces <= 0 && a.kind !== "func" && b.kind !== "func" && !texMode && !isTimes(tokens, i - 1) && !isTimes(tokens, i + 1)) break;
+      if (juxtaposed && depth + braces <= 0 && a.kind !== "func" && b.kind !== "func" && !isTimes(tokens, i - 1) && !isTimes(tokens, i + 1)) break;
       continue;
     }
-    if (!mathy(tokens, i, depth + braces, texMode)) break;
+    if (!mathy(tokens, i, depth + braces)) break;
     if (t.kind === "close" && depth === 0) {
       // A closing bracket with no opener in the run: take it only if its opener sits just to the left.
       break;
@@ -231,13 +219,13 @@ function grow(tokens: Token[], at: number): [number, number] {
     const t = tokens[i]!;
     if (t.kind === "space") {
       const a = tokens[i - 1], b = tokens[i + 1]!;
-      if (!a || !mathy(tokens, i - 1, depth, texMode)) break;
+      if (!a || !mathy(tokens, i - 1, depth)) break;
       const juxtaposed = ATOM_END.has(a.kind) && ATOM_START.has(b.kind) && b.kind !== "open";
-      if (juxtaposed && depth <= 0 && a.kind !== "func" && b.kind !== "func" && !texMode && !isTimes(tokens, i - 1) && !isTimes(tokens, i + 1)) break;
+      if (juxtaposed && depth <= 0 && a.kind !== "func" && b.kind !== "func" && !isTimes(tokens, i - 1) && !isTimes(tokens, i + 1)) break;
       if (a.kind === "comma" || a.kind === "dots") break;
       continue;
     }
-    if (!mathy(tokens, i, depth, texMode)) break;
+    if (!mathy(tokens, i, depth)) break;
     if (t.kind === "close") depth++;
     if (t.kind === "open") {
       if (depth === 0 && !closesWithin(tokens, i, end)) break;
@@ -345,7 +333,8 @@ function toTex(tokens: Token[]): string {
 }
 const script = (mark: string, value: string) => `${mark}${value.length === 1 ? value : `{${value}}`}`;
 
-const PROTECTED = /\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]|`[^`\n]+`|https?:\/\/\S+/g;
+// Formulas, `code`, links, and Windows paths (C:\temp\new, \\server\share).
+const PROTECTED = /\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]|`[^`\n]+`|https?:\/\/\S+|\b[A-Za-z]:\\\S*|(?<![^\s])\\\\[A-Za-z][\w.-]+\\[\w$.\\-]+/g;
 
 /** Rewrites the plain text between formulas, code and links. */
 function eachPlain(text: string, rewrite: (plain: string) => string) {
@@ -411,13 +400,6 @@ function dollars(text: string) {
     .replace(/(?<![\w$\\])\$(?!\s)([^$\n]{1,200}?)(?<!\s)\$(?![\w$])/g, (m, tex: string) => (/[\\^_]/.test(tex) || /^[A-Za-z](?:\s*[=+\-<>]\s*\S+)?$/.test(tex) ? `\\(${tex}\\)` : m));
 }
 
-/** A text that is nothing but LaTeX with no delimiters, such as "\{(1,0), (0,1)\}", is one formula. */
-function bareFormula(text: string) {
-  if (/\\\(|\\\[/.test(text) || !/\\(?:[A-Za-z]+|[{}|])/.test(text)) return null;
-  const words = text.replace(/\\[A-Za-z]+/g, " ").match(/[A-Za-z]{3,}/g) ?? [];
-  return words.length ? null : `\\(${text.trim()}\\)`;
-}
-
 const VARIABLE = /(?<![A-Za-z\\])[b-z](?![A-Za-z])/g;
 /** The single-letter variables used in a text's formulas. */
 export function variablesIn(text: string, into = new Set<string>()) {
@@ -458,27 +440,48 @@ export function normalizeMath(text: string): string {
 
 /** Texts that belong together: a question's prompt, options and reference. Each comes back rewritten, or as it was. */
 export function normalizeTexts(texts: string[], debug = false): string[] {
-  let current = texts.map((text) => {
-    const first = eachPlain(dollars(text), (plain) => plain);
-    return bareFormula(first) ?? pass(first, null);
+  const sources = texts.map(repairEscapes);
+  let current = sources.map((text) => {
+    const first = dollars(text);
+    if (isBareFormula(first)) return `\\(${first.trim()}\\)`;
+    return pass(eachPlain(first, (plain) => wrapFormulas(plain.replace(/(\d)\\%/g, "$1%"))), null);
   });
   // Variables found in one field make formulas of the same letters in another, so repeat until nothing changes.
   for (let round = 0; round < 4; round++) {
     const variables = new Set<string>();
     for (const text of current) variablesIn(text, variables);
-    const next = current.map((text) => pass(text, variables));
+    const next = current.map((text) => (variables.size && isExpression(text) ? expression(text) : pass(text, variables)));
     if (next.every((text, i) => text === current[i])) break;
     current = next;
   }
   if (debug) return current;
-  return current.map((text, i) => (sameContent(texts[i]!, text) ? text : texts[i]!));
+  return current.map((text, i) => (sameContent(sources[i]!, text) ? text : sources[i]!));
 }
 
-type Texts = { prompt: string; options?: string[] | null; reference?: string | null; why?: string | null };
+/** What a learner reads of one question. `feedback` is the verdict's text. The answer they gave is theirs, and never here. */
+type Shown = { prompt: string; options: string[] | null; reference: string | null; why: string | null; feedback: string | null };
+const shown = new Map<string, Shown>();
+/**
+ * A stored question as it is sent to a client: every formula in one form, whatever was stored. This runs on the way
+ * out, so questions written before the rules existed look right with no change to the data.
+ */
+export function showQuestion(q: Partial<Shown> & { prompt: string }): Shown {
+  const source: Shown = { prompt: q.prompt, options: q.options ?? null, reference: q.reference ?? null, why: q.why ?? null, feedback: q.feedback ?? null };
+  const key = JSON.stringify(source);
+  let view = shown.get(key);
+  if (!view) {
+    view = normalizeQuestion(source);
+    if (shown.size >= 500) shown.delete(shown.keys().next().value!);
+    shown.set(key, view);
+  }
+  return view;
+}
+
+type Texts = { feedback?: string | null; prompt: string; options?: string[] | null; reference?: string | null; why?: string | null };
 /** A question with its math normalised. Options keep their order, so the answer key is untouched. */
 export function normalizeQuestion<Q extends Texts>(q: Q): Q {
   const options = q.options ?? [];
-  const fields = [q.prompt, ...options, q.reference ?? "", q.why ?? ""];
+  const fields = [q.prompt, ...options, q.reference ?? "", q.why ?? "", q.feedback ?? ""];
   const out = normalizeTexts(fields);
   const fixedOptions = out.slice(1, 1 + options.length);
   // Options must stay distinct, or two of them could read the same.
@@ -489,21 +492,24 @@ export function normalizeQuestion<Q extends Texts>(q: Q): Q {
     ...(q.options ? { options: keepOptions ? fixedOptions : options } : {}),
     ...(q.reference != null ? { reference: out[1 + options.length]! } : {}),
     ...(q.why != null ? { why: out[2 + options.length]! } : {}),
+    ...(q.feedback != null ? { feedback: out[3 + options.length]! } : {}),
   };
 }
 
-const NAMED: Record<string, string> = {
+/** Commands that spell a letter or a function name. Every other command is a symbol or a style, with no letters of its own. */
+const SPELLED: Record<string, string> = {
   ...Object.fromEntries(Object.entries(GREEK).map(([letter, name]) => [name, letter])),
-  log: "log", lg: "lg", ln: "ln", sqrt: "sqrt", min: "min", max: "max",
+  ...Object.fromEntries("log lg ln sqrt min max exp sin cos tan sinh cosh tanh det dim sup inf lim Pr".split(" ").map((name) => [name, name])),
 };
+const DOUBLED: Record<string, string> = { ℝ: "R", ℕ: "N", ℤ: "Z", ℚ: "Q", ℂ: "C", "𝔼": "E", ϕ: "φ", ϵ: "ε" };
 /** The letters and digits of a text, with typeset and plain spellings of the same thing made equal. */
 export function contentOf(text: string) {
   return text
     .replace(/(\d) x (?=10\^)/g, "$1 ")
-    .replace(/\\(?:le|ge|ne|approx|times|cdot|dots|infty|in|sum)(?![A-Za-z])/g, " ")
-    .replace(/\\mathbb\{([RNZQ])\}/g, "$1")
-    .replace(/[ℝℕℤℚ]/g, (c) => ({ ℝ: "R", ℕ: "N", ℤ: "Z", ℚ: "Q" })[c]!)
-    .replace(/\\([A-Za-z]+)/g, (m, name: string) => NAMED[name] ?? m)
+    .replace(/[ℝℕℤℚℂ𝔼ϕϵ]/gu, (c) => DOUBLED[c]!)
+    .replace(/√/g, "sqrt")
+    .replace(/\\([A-Za-z]+)/g, (m, name: string) => (name === "Sigma" ? "" : SPELLED[name]) ?? (COMMANDS.has(name) ? "" : m))
+    .replace(/[ℓΣ]/g, "") // Σ is typed both for the letter and for a sum
     .replace(new RegExp(`[${UP}${DOWN}]`, "gu"), (c) => RAISED[c] ?? LOWERED[c] ?? c)
     .replace(/[^\p{L}\p{N}]/gu, "");
 }

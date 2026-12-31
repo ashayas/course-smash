@@ -3,6 +3,9 @@ import { test } from "node:test";
 import { normalizeMath, normalizeQuestion, sameContent } from "../src/math";
 import { sanitizeSvg } from "../src/figure";
 import { drawVisual, explainFigure, explainVisual, parseVisual, prettyMath } from "../src/schematic";
+import { answerQuestion, courseView } from "../src/agent";
+import { answerRecall, today } from "../src/recall";
+import { DAY, ZONE, makeEnv, usualLearner } from "./world";
 import { SAMPLES } from "../scripts/math/samples.mjs";
 
 type Text = { prompt: string; options?: string[]; reference: string };
@@ -113,4 +116,77 @@ test("math in a drawing's labels is written with real characters", () => {
   assert.equal(prettyMath(String.raw`\(\Theta(n \log n)\)`), "Θ(n log n)");
   assert.equal(prettyMath("sqrt n"), "√n");
   assert.equal(prettyMath("2^n"), "2ⁿ");
+});
+
+const r = String.raw;
+test("LaTeX and Unicode math with no delimiters is typeset as whole formulas", () => {
+  const cases: [string, string][] = [
+    [r`The norm \|v\| = \sqrt{v_1^2 + v_2^2} is never negative.`, r`The norm \(\|v\| = \sqrt{v_1^2 + v_2^2}\) is never negative.`],
+    [r`By the triangle inequality, \|u + v\| \le \|u\| + \|v\|, so it holds.`, r`By the triangle inequality, \(\|u + v\| \le \|u\| + \|v\|\), so it holds.`],
+    [r`The mean is \frac{1}{n}\sum_{i=1}^{n} x_i, which is unbiased.`, r`The mean is \(\frac{1}{n}\sum_{i=1}^{n} x_i\), which is unbiased.`],
+    [r`The matrix \begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix} is invertible.`, r`The matrix \(\begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}\) is invertible.`],
+    [r`\text{softmax}(z)_i = \frac{e^{z_i}}{\sum_j e^{z_j}}`, r`\(\text{softmax}(z)_i = \frac{e^{z_i}}{\sum_j e^{z_j}}\)`],
+    [r`the set \{1, 2, 3\} has size 3`, r`the set \(\{1, 2, 3\}\) has size 3`],
+    [r`a 3 \times 4 matrix times a 4 \times 2 matrix`, r`a \(3 \times 4\) matrix times a \(4 \times 2\) matrix`],
+    ["Gradient descent: θ_{t+1} = θ_t − η∇L(θ_t)", r`Gradient descent: \(\theta_{t+1} = \theta_t - \eta\nabla L(\theta_t)\)`],
+    ["‖v‖₂ = √(x² + y²)", r`\(\|v\|_2 = \sqrt{x^2 + y^2}\)`],
+    ["det(A - λI) = 0", r`\(\det(A - \lambda I) = 0\)`],
+    ["x² − 5x + 6 = 0", r`\(x^2 - 5x + 6 = 0\)`],
+    ["E[X] = Σ x p(x)", r`\(E[X] = \sum x p(x)\)`],
+    [r`50\% of users`, "50% of users"],
+  ];
+  for (const [before, after] of cases) {
+    assert.equal(normalizeMath(before), after);
+    assert.equal(normalizeMath(after), after, "a second pass changes nothing");
+  }
+});
+
+test("names, code, patterns and notation typed for plain text are left whole", () => {
+  for (const text of [
+    "max_tokens=256, top_k, user_id and __init__", "for (int i = 0; i < n; i++) sum += a[i];", "kubectl get pods -n kube-system",
+    "It is x86_64 on an H100, 5x faster for 3/4 of users, at p99 < 200 ms.", "$5 and $10 per seat, so $15 total",
+    r`The path C:\temp\new and the share \\server\text\logs`, r`grep 'a\|b' matches either, and \{2,3\} repeats`, r`Use \d+, \w and \bword\b.`,
+    "The student f_theta(x_{t_n}, t) is compared with pi_old(y_t).".replace("y_t", "y"), "W1 ∩ W2 = {X}", "h(k1) = h(k2) when k1 = k2", "a 32x32 tile",
+    r`the answer goes in \boxed{}`, "Water is 2H₂ + O₂ → 2H₂O.",
+  ]) assert.equal(normalizeMath(text), text);
+});
+
+test("LaTeX damaged by JSON escapes is repaired", () => {
+  assert.equal(normalizeMath("\frac{1}{2} \times \theta"), r`\(\frac{1}{2} \times \theta\)`);
+  assert.equal(normalizeMath(r`It is \\(x^2\\) here.`), r`It is \(x^2\) here.`);
+  assert.equal(normalizeMath("one\ttwo\nthree"), "one\ttwo\nthree");
+});
+
+test("a question stored as raw LaTeX is served typeset, in a course and in recall, and the data is not touched", async () => {
+  const env = makeEnv();
+  const now = Date.now();
+  await usualLearner(env, now - 10 * DAY);
+  const bare = samples.find((s) => s.id === "norm-bare")!;
+  const stored = [bare.raw!.prompt, JSON.stringify(bare.raw!.options), bare.answer!, bare.raw!.reference];
+  for (const table of ["questions", "catalog_questions"]) await env.DB.prepare(`UPDATE ${table} SET kind = 'mcq', prompt = ?, options = ?, correct_index = ?, reference = ?`).bind(...stored).run();
+  const plain = (text: string) => text.replace(/\\\([\s\S]+?\\\)/g, "");
+  const check = (q: { prompt: string; options: string[] | null }) => {
+    assert.equal(q.prompt, bare.clean.prompt);
+    assert.deepEqual([...q.options!].sort(), [...bare.clean.options!].sort());
+  };
+
+  const course = (await courseView(env, "c1", null))!;
+  const open = course.current_question!;
+  check(open);
+  const result = await answerQuestion(env, open.id, "0", null, ZONE);
+  assert.equal(result.verdict, "incorrect");
+  assert.equal(result.response, bare.clean.options![0]);
+  assert.equal(result.feedback, bare.clean.reference);
+
+  const day = await today(env, null, ZONE, now);
+  const asked = day.recall.question!;
+  check(asked);
+  const right = asked.options!.indexOf(bare.clean.options![bare.answer!]!);
+  const answered = await answerRecall(env, null, asked.id, String(right), ZONE, now);
+  assert.equal(answered.result.verdict, "correct");
+  assert.equal(answered.result.response, bare.clean.options![bare.answer!]);
+  assert.ok(!/[\\_^]/.test(plain(answered.result.feedback!)));
+
+  const kept = (await env.DB.prepare("SELECT DISTINCT prompt FROM questions").all<{ prompt: string }>()).results;
+  assert.deepEqual(kept.map((k) => k.prompt), [bare.raw!.prompt]);
 });

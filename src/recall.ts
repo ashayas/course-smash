@@ -14,6 +14,7 @@ import { type Answer, type BankQuestion, AnswerError, SCORE, answerQuestion, cat
 import { DAY_MS, type Learner, countDay, currentDay, getLearner, localDay, ownerKey, recordAnswer, saveSettings, setRecallSkipped, settingsView, streakView } from "./days";
 import { nearestCourses, storedCloseness } from "./embeddings";
 import { type Grade, first, intervalDays, retrievability, review } from "./fsrs";
+import { showQuestion } from "./math";
 import { explainFigure, optionsOf } from "./schematic";
 
 const PER_COURSE = 4;
@@ -367,6 +368,7 @@ async function recallView(env: Env, learner: Learner, rows: SetRow[], courses: C
   }[status];
   const seen = (days: number | null) => (days === null ? "" : days === 0 ? " · last seen today" : days === 1 ? " · last seen yesterday" : ` · last seen ${days} days ago`);
   const lastSeen = next?.last_reviewed_at == null ? null : Math.max(0, Math.floor((now - next.last_reviewed_at) / DAY_MS));
+  const text = next && showQuestion({ ...next, options: optionsOf(next.options), feedback: null });
   return {
     status,
     lead,
@@ -384,8 +386,8 @@ async function recallView(env: Env, learner: Learner, rows: SetRow[], courses: C
     more_available: Boolean(unused?.n),
     question: next
       ? {
-          id: next.id, kind: next.kind, prompt: next.prompt, options: next.options ? (JSON.parse(next.options) as string[]) : null,
-          concept: next.concept, why: next.why, figure: next.figure, figure_alt: next.figure_alt,
+          id: next.id, kind: next.kind, prompt: text!.prompt, options: text!.options,
+          concept: next.concept, why: text!.why, figure: next.figure, figure_alt: next.figure_alt,
           // Counted in the set rather than from the stored position, which has gaps once a course is turned off.
           new: next.origin === "course", number: rows.indexOf(next) + 1, last_seen_days: lastSeen,
           // "taints and tolerations · last seen 9 days ago", under the course's name. Subtopic names are stored in
@@ -526,11 +528,15 @@ export async function recallChoices(env: Env, owner: string | null, id: string) 
 const findSession = (env: Env, key: string, id: string | null) =>
   id ? env.DB.prepare("SELECT * FROM recall_sessions WHERE id = ? AND owner = ?").bind(id, key).first<Session>() : Promise.resolve(null);
 
-const revealAttempt = (row: SetRow, attempt: Attempt) => ({
-  question_id: row.id, response: attempt.response, verdict: attempt.verdict, score: attempt.score, confidence: attempt.confidence,
-  error_type: attempt.error_type, feedback: attempt.feedback, correct_index: row.correct_index, reference: row.reference, source_url: row.source_url,
-  ...explainFigure({ prompt: row.prompt, options: optionsOf(row.options), correct_index: row.correct_index, reference: row.reference }),
-});
+const revealAttempt = (row: SetRow, attempt: Attempt) => {
+  const options = optionsOf(row.options);
+  const text = showQuestion({ ...row, options, feedback: attempt.feedback });
+  return {
+    question_id: row.id, response: text.options?.[options!.indexOf(attempt.response)] ?? attempt.response, verdict: attempt.verdict, score: attempt.score, confidence: attempt.confidence,
+    error_type: attempt.error_type, feedback: text.feedback, correct_index: row.correct_index, reference: text.reference, source_url: row.source_url,
+    ...explainFigure({ prompt: row.prompt, options, correct_index: row.correct_index, reference: row.reference }),
+  };
+};
 
 /**
  * Grade one recall question, move its subtopic's schedule, and count the answer toward the day.
