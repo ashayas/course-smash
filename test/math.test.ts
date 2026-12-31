@@ -290,6 +290,10 @@ test("a root covers nested brackets", () => {
   assert.equal(normalizeMath(r`\(√(1+(x+1)) + \sqrt(a + \sqrt(b))\)`), r`\(\sqrt{1+(x+1)} + \sqrt{a + \sqrt{b}}\)`);
 });
 
+test("an unclosed bracket under a root doesn't take the formula's own delimiter", () => {
+  for (const text of [r`\(\sqrt(a + b\)`, r`\(\sqrt(f(x)\)`]) assert.equal(normalizeMath(text), text);
+});
+
 test("a cost or a variable is still math in a prompt that names a language", () => {
   for (const text of ["What does O(n^2) mean for this Python loop?", "With C = 2^3, what is C?"]) assert.match(normalizeMath(text), /\\\([^)]*\^/);
 });

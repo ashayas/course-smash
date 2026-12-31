@@ -515,7 +515,7 @@ const EXPONENT = new RegExp(String.raw`([\^_])([-−+]?\d+\.\d+|[-−+]?\d{2,}|[
 const finish = (text: string) =>
   text.replace(/```[\s\S]*?```|`[^`\n]+`|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]/g, (m) => {
     if (m[0] === "`" || m.includes("\\verb")) return m;
-    const tex = roots(plainCommands(spellSymbols(m))).replace(EXPONENT, "$1{$2}");
+    const tex = (m.slice(0, 2) + roots(plainCommands(spellSymbols(m.slice(2, -2)))) + m.slice(-2)).replace(EXPONENT, "$1{$2}");
     return m[1] === "(" ? tex.replace(/(?<!\\)%[^\n]*\n/g, "\n").replace(/\s*\n\s*/g, " ") : tex;
   });
 /** Whether a rewrite ended or began a formula in the middle of a number, which would change its value. */
