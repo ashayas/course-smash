@@ -216,17 +216,17 @@ export function createMcpServer(env: Env, owner: string | null): McpServer {
       },
     },
     async ({ question_id, response }) => attempt(async () => {
-      const { options, answered } = await recallChoices(env, owner, question_id);
-      const index = options && choiceIndex(options, response);
+      const { options, shown, answered } = await recallChoices(env, owner, question_id);
+      const index = options && (choiceIndex(shown!, response) ?? choiceIndex(options, response));
       if (options && index === null) throw new AnswerError(`Send the letter of the option the learner picked, A to ${letter(options.length - 1)}.`, 400);
       const { result, schedule, ...state } = await answerRecall(env, owner, question_id, options ? String(index) : response);
       return {
         result: {
           question_id, verdict: result.verdict, feedback: result.feedback, response: result.response,
-          correct_option: options && result.correct_index !== null ? lettered(options)[result.correct_index] : null,
+          correct_option: options && result.correct_index !== null ? lettered(shown!)[result.correct_index] : null,
           reference: result.reference, source_url: result.source_url,
           // The first answer stands, so a second one is not graded, even when the two arrive together.
-          already_answered: answered || result.response !== (options ? options[index!] : response.trim()),
+          already_answered: answered || (options ? result.chosen_index !== index : result.response !== response.trim()),
         },
         comes_back: schedule,
         ...stateForModel(state),

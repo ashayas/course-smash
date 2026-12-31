@@ -7,7 +7,8 @@ const live = document.getElementById("live");
 const plainText = (text) => text.replace(/\*\*(\S(?:.*?\S)?)\*\*/g, "$1").replace(/`([^`\n]+)`/g, "$1");
 
 // Formulas are LaTeX inside \( \) or \[ \]. Dollar signs stay literal, since prices are common.
-// KaTeX builds MathML nodes itself, so model text still never reaches innerHTML.
+// KaTeX builds the nodes itself and sets their styles through the DOM, so model text still never reaches innerHTML
+// and the page needs no inline styles. Its output is the typeset HTML plus hidden MathML, which screen readers speak.
 const MATH = /\\\((.+?)\\\)|\\\[([\s\S]+?)\\\]/g;
 function rich(text) {
   if (!text) return [];
@@ -21,25 +22,102 @@ function rich(text) {
   if (last < text.length) nodes.push(text.slice(last));
   return nodes;
 }
+const typeset = (tex, node, display) => window.katex.render(tex, node, { output: "htmlAndMathml", displayMode: display, throwOnError: true, strict: "ignore", trust: false, maxSize: 20, maxExpand: 200 });
+const displayTex = new WeakMap(), inlineTex = new WeakMap(); // The source of each formula, in case fitMath has to set it again.
 function formula(tex, display) {
   const span = document.createElement("span");
-  span.className = display ? "math math-display" : "math";
+  span.className = display ? "math math-display" : "math math-inline";
   try {
-    window.katex.render(tex, span, { output: "mathml", displayMode: display, throwOnError: false, trust: false, maxSize: 20, maxExpand: 200 });
+    typeset(tex, span, display);
+    (display ? displayTex : inlineTex).set(span, tex);
   } catch {
-    span.textContent = tex;
+    // Not LaTeX that KaTeX knows: show it as words in the app's own type, without the command backslashes.
+    span.className = "math-plain";
+    span.textContent = tex.replace(/\\([a-zA-Z]+)\s*/g, "$1 ").replace(/\\(.)/g, "$1").replace(/\s+/g, " ").trim();
   }
   return span;
 }
+/** True when the text is one formula and nothing else, like the option "\(\Theta(n^2)\)". */
+const onlyFormula = (text) => /^\s*\\\((.+?)\\\)\s*$/.test(text || "") && [...text.matchAll(MATH)].length === 1;
 
-// Figures are model-drawn SVG, sanitized on the server and shown through <img>, where SVG can't run scripts.
-function figureView(q) {
-  if (!q.figure) return null;
-  const img = h("img", { src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(q.figure)}`, alt: q.figure_alt || "Diagram for this question", decoding: "async" });
+// An inline formula wraps between its top-level parts, at relations and operators. A part that is wider than the
+// line by itself (a long root, a matrix) can't wrap. That formula is set smaller, down to three quarters of its size,
+// and if it still doesn't fit it scrolls sideways in its own box. A scrolling formula takes keyboard focus, so the
+// arrow keys can scroll it. The sizes are set through the DOM, which the page's CSP allows.
+// A display formula wider than its line is set again so that it wraps the same way, still centred and in display
+// style, so the end of a long line (often the result) is never hidden off the edge. Only a part that can't wrap scrolls.
+const MATH_FLOOR = 0.75, ONE_LINE = 0.8;
+/** The width of the line a formula sits in. */
+function roomFor(span) {
+  let box = span.parentElement;
+  while (box !== app && getComputedStyle(box).display.startsWith("inline")) box = box.parentElement;
+  const style = getComputedStyle(box);
+  return box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+}
+function fitMath() {
+  // An option that is one formula has the room for full-size fractions and sums, as long as it fits on one line.
+  // A long one goes back to the inline form, whose smaller fractions leave it more room.
+  for (const span of app.querySelectorAll(".option-math .math-inline:not([data-lone])")) {
+    const tex = inlineTex.get(span);
+    if (!tex) continue;
+    span.dataset.lone = "";
+    try {
+      typeset(`\\displaystyle ${tex}`, span, false);
+      const room = roomFor(span);
+      if ([...span.querySelectorAll(".katex-html > .katex-base")].some((base) => base.getBoundingClientRect().width > room)) typeset(tex, span, false);
+    } catch { typeset(tex, span, false); }
+  }
+  const inline = [...app.querySelectorAll(".math-inline")].map((span) => {
+    const room = roomFor(span);
+    const parts = [...span.querySelectorAll(".katex-html > .katex-base")].map((base) => base.getBoundingClientRect().width / (Number(span.dataset.scale) || 1));
+    const widest = Math.max(0, ...parts);
+    // An option that is one formula, a little too long for its line, reads better slightly smaller than broken after "=".
+    const whole = span.closest(".option-math") ? parts.reduce((sum, part) => sum + part, 1) : 0;
+    const scale = room > 0 && whole > room && whole * ONE_LINE <= room ? Math.floor((room / whole) * 100) / 100
+      : room > 0 && widest > room ? Math.max(MATH_FLOOR, Math.floor((room / widest) * 100) / 100) : 1;
+    return [span, scale, widest * scale > room + 0.5 && room > 0];
+  });
+  for (const [span, scale, wide] of inline) {
+    if (scale < 1) { span.dataset.scale = String(scale); span.style.fontSize = `${scale * 100}%`; }
+    else if (span.dataset.scale) { delete span.dataset.scale; span.style.fontSize = ""; }
+    span.classList.toggle("math-scroll", wide);
+  }
+  for (const span of app.querySelectorAll(".math-display:not(.math-wrapped)")) {
+    if (span.scrollWidth <= span.clientWidth + 1 || !displayTex.has(span)) continue;
+    span.classList.add("math-wrapped");
+    try { typeset(`\\displaystyle ${displayTex.get(span)}`, span, false); } catch { try { typeset(displayTex.get(span), span, true); } catch {} }
+  }
+  for (const span of app.querySelectorAll(".math-display, .math-scroll, .math-inline[tabindex]")) {
+    if (span.scrollWidth > span.clientWidth + 1) span.setAttribute("tabindex", "0");
+    else span.removeAttribute("tabindex");
+  }
+}
+new MutationObserver(fitMath).observe(app, { childList: true, subtree: true });
+// A new width, or the fonts coming in, can make room for a form that didn't fit before. Only the width counts: fitting
+// a formula changes the page's height, and that must not start it again.
+function refitMath() {
+  for (const span of app.querySelectorAll(".option-math .math-inline[data-lone]")) delete span.dataset.lone;
+  for (const span of app.querySelectorAll(".math-wrapped")) {
+    if (!displayTex.has(span)) continue;
+    span.classList.remove("math-wrapped");
+    typeset(displayTex.get(span), span, true);
+  }
+  fitMath();
+}
+let fittedWidth = 0;
+new ResizeObserver(() => { if (app.clientWidth !== fittedWidth) { fittedWidth = app.clientWidth; refitMath(); } }).observe(app);
+document.fonts?.addEventListener?.("loadingdone", refitMath);
+
+// Figures are SVG, drawn by a model or built from data, sanitized on the server and shown through <img>, where SVG can't run scripts.
+function figureView(q, fallbackAlt = "Diagram for this question") {
+  if (!q || typeof q.figure !== "string" || !q.figure) return null;
+  const img = h("img", { src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(q.figure)}`, alt: q.figure_alt || fallbackAlt, decoding: "async" });
   const wrap = h("figure", { class: "figure" }, img);
   img.addEventListener("error", () => wrap.remove());
   return wrap;
 }
+/** The drawing that explains an answer. It comes with the verdict, never with the question. */
+const resultFigure = (result) => figureView(result, "Diagram that explains the answer");
 
 function h(tag, props = {}, ...children) {
   const el = document.createElement(tag);
@@ -528,10 +606,10 @@ function answerFields(q) {
   return q.options
     ? h("fieldset", { class: "options" },
         h("legend", { class: "visually-hidden" }, "Choose one answer"),
-        q.options.map((option, i) => h("label", { class: "option", "data-index": i },
+        q.options.map((option, i) => h("label", { class: `option${onlyFormula(option) ? " option-math" : ""}`, "data-index": i },
           h("input", { type: "radio", name: "answer", value: String(i), required: true }),
           h("span", { class: "mark", "aria-hidden": "true" }, "ABCD"[i]),
-          h("span", {}, rich(option)))))
+          h("span", { class: "option-text" }, rich(option)))))
     : h("div", {},
         h("label", { for: "short", class: "visually-hidden" }, "Your answer"),
         h("textarea", { id: "short", name: "answer", maxlength: "4000", required: true, placeholder: "Answer in your own words, in a sentence or three." }));
@@ -595,6 +673,7 @@ function showResult(view, q, form, result, token) {
   const block = h("div", { class: `verdict verdict-${result.verdict}`, role: "status" },
     h("h3", {}, title),
     h("p", {}, rich(result.feedback)),
+    resultFigure(result),
     result.verdict !== "correct" && !q.options ? h("p", { class: "reference" }, rich(result.reference)) : null,
     sourceLink(result.source_url),
     sure,
@@ -942,8 +1021,8 @@ function recallVerdict(data, token, { q, response, result, schedule }) {
   const next = h("button", { class: "button button-ink", type: "button", onclick: go }, last ? "Finish" : "Next");
   const shown = q.options
     ? h("div", { class: "options" }, q.options.map((option, i) =>
-        h("div", { class: `option locked${i === result.correct_index ? " is-correct" : String(i) === response ? " is-wrong" : ""}` },
-          h("span", { class: "mark", "aria-hidden": "true" }, "ABCD"[i]), h("span", {}, rich(option)))))
+        h("div", { class: `option locked${onlyFormula(option) ? " option-math" : ""}${i === result.correct_index ? " is-correct" : String(i) === response ? " is-wrong" : ""}` },
+          h("span", { class: "mark", "aria-hidden": "true" }, "ABCD"[i]), h("span", { class: "option-text" }, rich(option)))))
     : h("p", { class: "your-answer" }, result.response);
   hotkeys = { enter: go };
   queueMicrotask(() => next.focus());
@@ -956,6 +1035,7 @@ function recallVerdict(data, token, { q, response, result, schedule }) {
     h("div", { class: `verdict verdict-${result.verdict}`, role: "status" },
       h("h3", {}, VERDICTS[result.verdict][0]),
       h("p", {}, rich(result.feedback)),
+    resultFigure(result),
       result.verdict !== "correct" && !q.options && result.reference ? h("p", { class: "reference" }, rich(result.reference)) : null,
       schedule ? h("p", { class: "comes-back" }, schedule.label) : null,
       sourceLink(result.source_url),

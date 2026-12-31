@@ -192,6 +192,9 @@ struct AnswerResult: Decodable, Hashable {
     let correctIndex: Int?
     let reference: String?
     let sourceUrl: String?
+    /// A drawing that explains the answer, built by the Worker once the answer is revealed: SVG, like a question's figure.
+    let figure: String?
+    let figureAlt: String?
 }
 
 /// POST /api/courses/:id/advance

@@ -1,11 +1,15 @@
 import SwiftUI
 import WebKit
 
-/// A question's diagram: SVG a model drew, already sanitised by the Worker (src/figure.ts).
+/// A question's diagram, or the one that explains its answer: SVG a model drew or the Worker built from data,
+/// already sanitised by the Worker (src/figure.ts).
 /// It is shown the way the web app shows it, as an image, so nothing inside it can run. JavaScript is off as well.
 struct FigureView: View {
     let svg: String
     let alt: String?
+    /// What VoiceOver says when the drawing has no description of its own.
+    var label = "Diagram for this question"
+    var identifier = "figure"
 
     var body: some View {
         if let ratio = FigureView.aspectRatio(of: svg) {
@@ -16,9 +20,9 @@ struct FigureView: View {
                 .padding(18)
                 .background(Theme.paper, in: RoundedRectangle(cornerRadius: Theme.insetRadius, style: .continuous))
                 .accessibilityElement()
-                .accessibilityLabel(alt?.isEmpty == false ? alt! : "Diagram for this question")
+                .accessibilityLabel(alt?.isEmpty == false ? alt! : label)
                 .accessibilityAddTraits(.isImage)
-                .accessibilityIdentifier("figure")
+                .accessibilityIdentifier(identifier)
         }
     }
 

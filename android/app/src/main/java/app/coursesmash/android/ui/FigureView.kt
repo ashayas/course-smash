@@ -18,15 +18,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 
 /**
- * A question's diagram: SVG a model drew, already sanitised by the Worker (src/figure.ts).
+ * A question's diagram, or the drawing under a verdict: SVG a model drew or the Worker built, already sanitised by the Worker (src/figure.ts).
  * It is shown the way the web app shows it, as an image, so nothing inside it can run. JavaScript is off as well.
  */
 @Composable
-fun FigureView(svg: String, alt: String?, modifier: Modifier = Modifier) {
+fun FigureView(svg: String, alt: String?, modifier: Modifier = Modifier, tag: String = "figure") {
     val ratio = figureRatio(svg) ?: return
     AndroidView(
         modifier = modifier
-            .testTag("figure")
+            .testTag(tag)
             .fillMaxWidth()
             .background(Theme.Paper, RoundedCornerShape(Theme.InsetRadius))
             .padding(18.dp)

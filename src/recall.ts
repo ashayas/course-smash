@@ -14,6 +14,8 @@ import { type Answer, type BankQuestion, AnswerError, SCORE, answerQuestion, cat
 import { DAY_MS, type Learner, countDay, currentDay, getLearner, localDay, ownerKey, recordAnswer, saveSettings, setRecallSkipped, settingsView, streakView } from "./days";
 import { nearestCourses, storedCloseness } from "./embeddings";
 import { type Grade, first, intervalDays, retrievability, review } from "./fsrs";
+import { showQuestion } from "./math";
+import { explainFigure, optionsOf } from "./schematic";
 
 const PER_COURSE = 4;
 const NEW_SHARE = 0.3; // of a set, when a course in progress has questions waiting
@@ -366,6 +368,7 @@ async function recallView(env: Env, learner: Learner, rows: SetRow[], courses: C
   }[status];
   const seen = (days: number | null) => (days === null ? "" : days === 0 ? " · last seen today" : days === 1 ? " · last seen yesterday" : ` · last seen ${days} days ago`);
   const lastSeen = next?.last_reviewed_at == null ? null : Math.max(0, Math.floor((now - next.last_reviewed_at) / DAY_MS));
+  const text = next && showQuestion({ ...next, options: optionsOf(next.options), feedback: null });
   return {
     status,
     lead,
@@ -383,8 +386,8 @@ async function recallView(env: Env, learner: Learner, rows: SetRow[], courses: C
     more_available: Boolean(unused?.n),
     question: next
       ? {
-          id: next.id, kind: next.kind, prompt: next.prompt, options: next.options ? (JSON.parse(next.options) as string[]) : null,
-          concept: next.concept, why: next.why, figure: next.figure, figure_alt: next.figure_alt,
+          id: next.id, kind: next.kind, prompt: text!.prompt, options: text!.options,
+          concept: next.concept, why: text!.why, figure: next.figure, figure_alt: next.figure_alt,
           // Counted in the set rather than from the stored position, which has gaps once a course is turned off.
           new: next.origin === "course", number: rows.indexOf(next) + 1, last_seen_days: lastSeen,
           // "taints and tolerations · last seen 9 days ago", under the course's name. Subtopic names are stored in
@@ -514,21 +517,28 @@ async function findRow(env: Env, key: string, id: string) {
   return row;
 }
 
-/** What a client that takes answers as letters needs before it submits one: the options, and whether it is closed. */
+/** What a client that takes answers as letters needs before it submits one: the options as stored and as the learner reads them, and whether it is closed. */
 export async function recallChoices(env: Env, owner: string | null, id: string) {
   const row = await findRow(env, ownerKey(owner), id);
   // A course question can be answered on the course screen first, which closes it here only on the next read.
   const inCourse = row.course_question_id && (await env.DB.prepare("SELECT 1 FROM answers WHERE question_id = ?").bind(row.course_question_id).first());
-  return { options: row.options ? (JSON.parse(row.options) as string[]) : null, answered: row.status === "answered" || Boolean(inCourse) };
+  const options = optionsOf(row.options);
+  return { options, shown: showQuestion({ ...row, options, feedback: null }).options, answered: row.status === "answered" || Boolean(inCourse) };
 }
 
 const findSession = (env: Env, key: string, id: string | null) =>
   id ? env.DB.prepare("SELECT * FROM recall_sessions WHERE id = ? AND owner = ?").bind(id, key).first<Session>() : Promise.resolve(null);
 
-const revealAttempt = (row: SetRow, attempt: Attempt) => ({
-  question_id: row.id, response: attempt.response, verdict: attempt.verdict, score: attempt.score, confidence: attempt.confidence,
-  error_type: attempt.error_type, feedback: attempt.feedback, correct_index: row.correct_index, reference: row.reference, source_url: row.source_url,
-});
+const revealAttempt = (row: SetRow, attempt: Attempt) => {
+  const options = optionsOf(row.options);
+  const text = showQuestion({ ...row, options, feedback: attempt.feedback });
+  const chosen = options ? options.indexOf(attempt.response) : -1;
+  return {
+    question_id: row.id, chosen_index: chosen < 0 ? null : chosen, response: text.options?.[chosen] ?? attempt.response, verdict: attempt.verdict, score: attempt.score, confidence: attempt.confidence,
+    error_type: attempt.error_type, feedback: text.feedback, correct_index: row.correct_index, reference: text.reference, source_url: row.source_url,
+    ...explainFigure({ prompt: row.prompt, options, correct_index: row.correct_index, reference: row.reference }),
+  };
+};
 
 /**
  * Grade one recall question, move its subtopic's schedule, and count the answer toward the day.

@@ -4,6 +4,8 @@
 import { z } from "zod";
 import { BUILDER_MODEL, FEEDBACK_MODEL, type ClefChoice, decide, graderName, writeJson, writeText } from "./ai";
 import { sanitizeSvg } from "./figure";
+import { normalizeMath, normalizeQuestion, showQuestion } from "./math";
+import { drawVisual, explainFigure, optionsOf, parseVisual } from "./schematic";
 import { closenessToMisses, forgetBank, libraryQuestionsLike, markBankChanged, nearestCourses } from "./embeddings";
 import { ICON_GUIDE, IconSchema, type Icon, parseIcon } from "./icon";
 import { DAY_MS, getLearner, localDay, recordAnswer, streakView } from "./days";
@@ -79,6 +81,7 @@ const RoundSchema = z.object({
         why: z.string(),
         figure: z.string(),
         figure_alt: z.string(),
+        visual: z.string(),
       }),
     )
     .min(1),
@@ -269,7 +272,7 @@ export async function catalogMisses(env: Env, id: string) {
   ]);
   return {
     concepts: concepts.results.map((c) => ({ ...c, miss_rate: Math.round((c.missed / c.answered) * 100) / 100 })),
-    questions: questions.results,
+    questions: questions.results.map((q) => ({ ...q, prompt: normalizeMath(q.prompt) })),
   };
 }
 
@@ -562,8 +565,14 @@ async function writeFreshRound(env: Env, course: Course, module: Module, round: 
       `You write assessment questions for one module of a course. Write exactly ${wanted.total} questions: ${wanted.total - wanted.short} mcq and ${wanted.short} short. ` +
       "mcq: exactly 4 distinct, plausible options of similar length, correct_index is the 0-based index of the right one, and reference explains why the right answer is right by naming the idea. Options get shuffled, so reference must never mention an option number or letter. " +
       "short: options is empty, correct_index is -1, the question can be answered in 1 to 3 sentences of plain words (never ask the learner to type a formula), and reference is a model answer stating what a good answer must include. " +
-      "Write plain text with no markdown. For math, write LaTeX inside \\( and \\) (never $). Test understanding and application, not recall of wording. Never reuse a question listed in already_asked. " +
-      "figure: at most one question in the set may include a diagram, and only when the question is about something visual (an architecture, a flow, a plot). " +
+      "Write plain text with no markdown. Test understanding and application, not recall of wording. Never reuse a question listed in already_asked. " +
+      "Math: every formula, variable with an exponent or subscript, bound or recurrence goes in LaTeX inside \\( and \\), in the prompt, the options and the reference alike. " +
+      "Write \\(O(n^2)\\), \\(\\Theta(n \\log n)\\), \\(T(n) = 2T(n/2) + n\\), \\(v_1\\), \\(\\mathbb{R}^n\\), \\(\\{(1,0), (0,1)\\}\\); never O(n^2), Θ(n log n), v₁, ℝⁿ or a bare \\{ in plain text, and never $. " +
+      "Put a formula that needs its own line, such as a matrix, inside \\[ and \\]. Keep each formula short enough for a phone: split a long derivation into steps in words. Code, identifiers and prices stay plain text. " +
+      "visual: when a question is about a small data structure or a table of values, describe it as JSON and the app draws it. One of: " +
+      '{"type":"array","values":[1,3,4],"pointers":[{"index":0,"label":"left"}],"highlight":[1]}, {"type":"tree","nodes":[8,3,10,1,6,null,14],"highlight":[8]} (a binary tree, level by level, null for a missing node), ' +
+      '{"type":"table","columns":["Structure","Lookup"],"rows":[["Hash table","O(1)"]]} (at most 5 columns and 6 rows). Then say "the array below", "the tree below" or "the table below" in the prompt, and never let the drawing give the answer away. Otherwise visual is empty. ' +
+      "figure: at most one question in the set may include a diagram, never together with a visual, and only when the question is about something visual that a visual can't show (an architecture, a flow, a plot). " +
       "Then figure is a complete <svg> with a viewBox, using only rect, circle, line, path, polygon, text and g, colours #141414, #FBFBFB, #E65F2B, #F5D556, #469B5B, #5889F7, #904CF6, #E7A0EA on a #FBFBFB background, text at least 14px, every attribute value in single quotes (never double quotes, which would end the JSON string), and figure_alt describes it in one sentence. Otherwise figure and figure_alt are empty. " +
       "Use concept names from the module, or from focus for follow-ups. " +
       "If learner_state shows weak concepts or misses, target the underlying confusion with a new angle, and say so in `why` (one short sentence addressed to the learner as you). " +
@@ -584,7 +593,8 @@ async function writeFreshRound(env: Env, course: Course, module: Module, round: 
     maxTokens: 8000,
   });
 
-  const questions = parsed.questions.slice(0, wanted.total);
+  // Models often write math as plain text. One form is stored, so every client typesets it the same way.
+  const questions = parsed.questions.slice(0, wanted.total).map((q) => normalizeQuestion(q));
   const mcqs = questions.filter((q) => q.kind === "mcq");
   const validMcq = mcqs.every(
     (q) => q.options.length === 4 && new Set(q.options).size === 4 && q.correct_index >= 0 && q.correct_index < 4,
@@ -604,8 +614,11 @@ async function writeFreshRound(env: Env, course: Course, module: Module, round: 
     : 0;
   const statements = kept.flatMap((q, i) => {
     const placed = q.kind === "mcq" ? placeOptions(q.options, q.correct_index) : null;
-    const figure = sanitizeSvg(q.figure);
-    const figureAlt = figure ? q.figure_alt.trim() || null : null;
+    // A drawing described by data is drawn here, and wins over one the model drew itself.
+    const visual = parseVisual(q.visual);
+    const drawn = visual && drawVisual(visual);
+    const figure = drawn ? drawn.figure : sanitizeSvg(q.figure);
+    const figureAlt = drawn ? drawn.figure_alt : figure ? q.figure_alt.trim() || null : null;
     const options = placed && JSON.stringify(placed.options);
     const bankId = bankModule ? `${bankModule}--g${crypto.randomUUID().slice(0, 8)}` : null;
     return [
@@ -842,17 +855,24 @@ export class AnswerError extends Error {
 }
 
 function reveal(question: Question, answer: Answer) {
+  const options = optionsOf(question.options);
+  const text = showQuestion({ ...question, options, feedback: answer.feedback });
+  const chosen = options ? options.indexOf(answer.response) : -1;
   return {
     question_id: question.id,
-    response: answer.response,
+    chosen_index: chosen < 0 ? null : chosen,
+    // A choice reads as it does in the options. A short answer is shown as the learner typed it.
+    response: text.options?.[chosen] ?? answer.response,
     verdict: answer.verdict,
     score: answer.score,
     confidence: answer.confidence,
     error_type: answer.error_type,
-    feedback: answer.feedback,
+    feedback: text.feedback,
     correct_index: question.correct_index,
-    reference: question.reference,
+    reference: text.reference,
     source_url: question.source_url,
+    // A drawing that explains the answer, such as growth curves with the right class marked.
+    ...explainFigure({ prompt: question.prompt, options, correct_index: question.correct_index, reference: question.reference }),
   };
 }
 
@@ -908,7 +928,7 @@ export async function gradeShort(env: Env, goal: string, question: { concept: st
     console.error(JSON.stringify({ message: "feedback failed", error: String(error) }));
     feedback = question.reference;
   }
-  return { verdict, confidence, errorType, feedback };
+  return { verdict, confidence, errorType, feedback: normalizeMath(feedback) };
 }
 
 /**
@@ -994,9 +1014,10 @@ export async function courseView(env: Env, id: string, owner: string | null) {
   const pending = activeQuestions.filter((q) => !byQuestion.has(q.id));
   const toClient = (q: Question) => {
     const answer = byQuestion.get(q.id);
+    const text = showQuestion({ ...q, options: optionsOf(q.options), feedback: null });
     return {
-      id: q.id, kind: q.kind, prompt: q.prompt, options: q.options ? JSON.parse(q.options) : null,
-      concept: q.concept, why: q.why, round: q.round, figure: q.figure, figure_alt: q.figure_alt, result: answer ? reveal(q, answer) : null,
+      id: q.id, kind: q.kind, prompt: text.prompt, options: text.options,
+      concept: q.concept, why: text.why, round: q.round, figure: q.figure, figure_alt: q.figure_alt, result: answer ? reveal(q, answer) : null,
     };
   };
   return {

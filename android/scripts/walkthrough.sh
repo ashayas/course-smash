@@ -7,6 +7,8 @@
 # `wrangler dev` on this computer, seen from the emulator), CS_LIBRARY_COURSE (the library course
 # to start), CS_QUICK=1 (stop after login, Today and the city) and CS_KEY_URL (the answer-key helper for a local
 # demo database, scripts/demo-keys.mjs, so the run scores well: http://10.0.2.2:8790 from the emulator).
+# CS_MATH_GALLERY=1 only logs in and takes a picture of every question and verdict of the demo course
+# "Algorithms and math" (math-NN-stem.png and math-NN-verdict.png).
 # The login is only passed to the test. It is not written anywhere.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -15,7 +17,7 @@ OUT="${1:-$PWD/build/walkthrough}"
 ADB="${ANDROID_HOME:-$HOME/Library/Android/sdk}/platform-tools/adb"
 APP=app.coursesmash.android
 mkdir -p "$OUT"
-rm -f "$OUT"/[0-9][0-9]-*.png # pictures from an earlier run
+rm -f "$OUT"/[0-9][0-9]-*.png "$OUT"/math-[0-9][0-9]-*.png # pictures from an earlier run
 
 ./gradlew -q :app:installDebug :app:installDebugAndroidTest
 
@@ -36,6 +38,7 @@ ARGS=(-e class "$APP.WalkthroughTest" -e csUser "$(q "$CS_USER")" -e csPw "$(q "
 [ -n "${CS_LIBRARY_COURSE:-}" ] && ARGS+=(-e csLibraryCourse "$(q "$CS_LIBRARY_COURSE")")
 [ -n "${CS_KEY_URL:-}" ] && ARGS+=(-e csKeyUrl "$(q "$CS_KEY_URL")")
 [ -n "${CS_QUICK:-}" ] && ARGS+=(-e csQuick "$CS_QUICK")
+[ -n "${CS_MATH_GALLERY:-}" ] && ARGS+=(-e csMathGallery "$CS_MATH_GALLERY")
 RESULT=$("$ADB" shell am instrument -w "${ARGS[@]}" "$APP.test/androidx.test.runner.AndroidJUnitRunner" | tr -d '\r')
 demo -e command exit
 
