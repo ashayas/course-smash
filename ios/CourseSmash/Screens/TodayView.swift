@@ -76,9 +76,9 @@ struct TodayView: View {
         guard !resuming else { return }
         resuming = true
         resumeError = nil
-        let place = app.place
+        let tap = app.tapRecall()
         Task {
-            resumeError = await app.openRecall(RecallTarget(session: unfinished.session), from: place)
+            resumeError = await app.openRecall(RecallTarget(session: unfinished.session), for: tap)
             if let resumeError { UIAccessibility.post(notification: .announcement, argument: resumeError.message) }
             resuming = false
         }

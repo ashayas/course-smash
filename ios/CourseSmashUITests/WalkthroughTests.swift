@@ -837,7 +837,8 @@ final class WalkthroughTests: XCTestCase {
         XCTAssertEqual(value(first), "Ticked", "The pick was lost with a change of tab")
 
         // Name it, use it for daily recall, and save.
-        let name = "Walkthrough"
+        // It shows in a store screenshot. The run knows its own curriculum by id, never by this name.
+        let name = "Platform interview"
         press(app.textFields["curriculum-name"], "The name")
         app.textFields["curriculum-name"].typeText(name + "\n")
         press(element("use-for-daily"), "Use for daily recall")

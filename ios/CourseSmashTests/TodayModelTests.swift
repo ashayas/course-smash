@@ -177,7 +177,7 @@ final class TodayModelTests: XCTestCase {
         today.more()
         let more = try await server.call("POST", "/api/recall/more")
         app.open(.curricula)
-        let start = Task { await app.openRecall(RecallTarget(curriculumId: "k"), from: app.place) }
+        let start = Task { await app.openRecall(RecallTarget(curriculumId: "k"), for: app.tapRecall()) }
         let session = try await server.call("POST", "/api/recall/session")
         more.reply(Reply.state("q9"))
         try await settle()
@@ -194,7 +194,7 @@ final class TodayModelTests: XCTestCase {
         today.skipDay(true)
         let skip = try await server.call("POST", "/api/recall/skip-day")
         app.open(.curricula)
-        let start = Task { await app.openRecall(RecallTarget(curriculumId: "k"), from: app.place) }
+        let start = Task { await app.openRecall(RecallTarget(curriculumId: "k"), for: app.tapRecall()) }
         try await server.call("POST", "/api/recall/session").reply(Reply.state("k1", scope: "curriculum"))
         _ = await start.value
         XCTAssertEqual(today.question?.id, "k1")
@@ -204,11 +204,43 @@ final class TodayModelTests: XCTestCase {
         XCTAssertEqual(today.question?.id, "k1", "The late skip changed the session")
     }
 
+    /// "Recall now" under a new pick saves first. Meanwhile the learner taps it on a saved row.
+    func testAnOlderRecallNowDoesNotReplaceANewerOne() async throws {
+        app.path = [.curricula]
+        let older = app.tapRecall()
+        let newer = app.tapRecall()
+        let start = Task { await app.openRecall(RecallTarget(curriculumId: "row"), for: newer) }
+        let session = try await server.call("POST", "/api/recall/session")
+        // The save is done before the row's session has opened.
+        let late = Task { await app.openRecall(RecallTarget(curriculumId: "pick"), for: older) }
+        try await settle()
+        XCTAssertFalse(server.unanswered.contains("POST /api/recall/session"), "The older one was still asked for")
+        session.reply(Reply.state("row1", scope: "curriculum"))
+        _ = await start.value
+        XCTAssertEqual(today.question?.id, "row1")
+        late.cancel()
+    }
+
+    /// The other way round: a row's session is on its way when "Recall now" is tapped under the pick, which still has to save.
+    func testASessionOnItsWayDoesNotOpenAfterANewerTap() async throws {
+        app.path = [.curricula]
+        let row = Task { await app.openRecall(RecallTarget(curriculumId: "row"), for: app.tapRecall()) }
+        let older = try await server.call("POST", "/api/recall/session")
+        let newer = app.tapRecall()
+        older.reply(Reply.state("row1", scope: "curriculum"))
+        _ = await row.value
+        XCTAssertFalse(today.inSession)
+        let pick = Task { await app.openRecall(RecallTarget(curriculumId: "pick"), for: newer) }
+        try await server.call("POST", "/api/recall/session").reply(Reply.state("pick1", scope: "curriculum"))
+        _ = await pick.value
+        XCTAssertEqual(today.question?.id, "pick1")
+    }
+
     func testAStartDoesNotReplaceAnOpenSession() async throws {
         try await show("q1")
         today.selected = 0
         today.check()
-        let error = await app.openRecall(RecallTarget(curriculumId: "k"), from: app.place)
+        let error = await app.openRecall(RecallTarget(curriculumId: "k"), for: app.tapRecall())
         XCTAssertNil(error)
         XCTAssertEqual(server.unanswered.filter { $0.contains("session") }, [])
     }

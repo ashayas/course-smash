@@ -86,6 +86,15 @@ struct CurriculumDraft: Equatable {
         unsureCourses = sent.coursesToSend
     }
 
+    /// Daily recall now draws from the curriculum with this id, or from "All your courses". That is newer than the box in
+    /// a draft that has a curriculum behind it, so the box follows and a later save can't take daily recall back.
+    mutating func follow(source: String?) {
+        guard let id else { return }
+        daily = id == source
+        savedDaily = daily
+        unsureDaily = false
+    }
+
     /// A course that has been deleted can't stay picked.
     mutating func keep(only courses: Set<String>) {
         picked.formIntersection(courses)
@@ -107,6 +116,8 @@ final class CurriculaModel {
     private(set) var list: CurriculaList?
     /// The last read failed. With a list on screen, it is the one from before.
     private(set) var loadError: String?
+    /// Reads a message out. The unit tests listen in.
+    var announce: @MainActor (String) -> Void = { UIAccessibility.post(notification: .announcement, argument: $0) }
     /// Saving, deleting or choosing. The controls wait for it.
     private(set) var working = false
     /// Something in the list went wrong, such as a recall that has nothing to ask yet.
@@ -183,7 +194,15 @@ final class CurriculaModel {
         } catch {
             guard version == self.version, read > shownRead else { return }
             loadError = message(of: error)
+            // Every time, as the message may already be on screen from the time before.
+            if let staleMessage { announce(staleMessage) }
         }
+    }
+
+    /// Shown over a list that couldn't be read again.
+    var staleMessage: String? {
+        guard list != nil, let loadError else { return nil }
+        return "This list may be out of date. \(loadError)"
     }
 
     /// "Try again" after a read that failed.
@@ -232,12 +251,23 @@ final class CurriculaModel {
         listError = nil
         do {
             return try await work {
+                let account = account
                 let _: LearnerSettings = try await api.send("PUT", "/api/settings", body: Body(source: entry.id))
+                if account == self.account { follow(source: entry.id) }
                 return try await api.get("/api/curricula")
             }?.source.label
         } catch {
             listError = error as? APIError ?? .generic
             return nil
+        }
+    }
+
+    /// The newest choice of what daily recall draws from wins over the ones in drafts.
+    private func follow(source: String?) {
+        fresh.follow(source: source)
+        for (key, var draft) in edits {
+            draft.follow(source: source)
+            edits[key] = draft.changed ? draft : nil
         }
     }
 
@@ -292,6 +322,7 @@ final class CurriculaModel {
                 // The learner left while it was saving, so it is done with.
                 startOver()
             }
+            if body.daily == true { follow(source: saved.id) }
             return saved.list
         }
         return id

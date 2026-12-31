@@ -42,6 +42,7 @@ final class AppModel {
     /// Goes up whenever the learner goes to another screen. Something slow compares it with the value it started
     /// from, so it never pulls them back to a screen they have left.
     private(set) var place = 0
+    private var recallTaps = 0
     /// The track the library opens on, as `#/library?track=` does on the web.
     var libraryTrack = ""
 
@@ -92,11 +93,25 @@ final class AppModel {
         curricula.leavePicker()
     }
 
+    /// A tap on "Recall now" or "Carry on": which one it was, and the screen it was on.
+    struct RecallTap: Equatable {
+        fileprivate let number: Int
+        fileprivate let place: Int
+    }
+
+    /// Call it at the tap, before anything slow such as saving the pick. The newest tap wins, so a session an earlier
+    /// one asked for no longer opens.
+    func tapRecall() -> RecallTap {
+        recallTaps += 1
+        today.abandonStart()
+        return RecallTap(number: recallTaps, place: place)
+    }
+
     /// Starts a recall session on a curriculum, on picked courses, or carries on with an unfinished one. It closes to
     /// the curricula, wherever it was started. Returns the error when there is nothing to ask, and nil when the session
-    /// opened or the learner has gone somewhere else since `place`.
-    func openRecall(_ target: RecallTarget, from place: Int) async -> APIError? {
-        guard place == self.place else { return nil }
+    /// opened, or the learner has gone somewhere else or asked for another one since `tap`.
+    func openRecall(_ target: RecallTarget, for tap: RecallTap) async -> APIError? {
+        guard tap == RecallTap(number: recallTaps, place: place) else { return nil }
         switch await today.start("/api/recall/session", body: target, origin: .curricula) {
         case .opened:
             curricula.leavePicker()

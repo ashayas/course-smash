@@ -148,9 +148,9 @@ struct CurriculaView: View {
         guard opening == nil else { return }
         opening = key
         app.curricula.listError = nil
-        let place = app.place
+        let tap = app.tapRecall()
         Task {
-            app.curricula.listError = await app.openRecall(target, from: place)
+            app.curricula.listError = await app.openRecall(target, for: tap)
             opening = nil
         }
     }
@@ -330,13 +330,13 @@ private struct CoursePicker: View {
     }
 
     private func recall(_ model: CurriculaModel) {
-        let place = app.place
+        let tap = app.tapRecall()
         run(.recall, model) {
             let draft = model.draft(nil)
             // A name or "Use for daily recall" says to keep it, so it is saved on the way.
             let keep = draft.id != nil || draft.daily || !draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             let target = keep ? RecallTarget(curriculumId: try await model.save(nil)) : RecallTarget(courseIds: draft.picked.sorted())
-            if let error = await app.openRecall(target, from: place) { throw error }
+            if let error = await app.openRecall(target, for: tap) { throw error }
         }
     }
 
@@ -449,19 +449,12 @@ private struct StaleNote: View {
     let model: CurriculaModel
 
     var body: some View {
-        if let message {
+        if let message = model.staleMessage {
             VStack(alignment: .leading, spacing: 4) {
                 ErrorText(message: message).accessibilityIdentifier("curricula-stale")
                 Button("Try again") { Task { await model.retry() } }.buttonStyle(LinkButtonStyle()).accessibilityIdentifier("try-again")
             }
-            // Trying again takes it away first, so a second failure is read out too.
-            .onAppear { announce(message) }
         }
-    }
-
-    private var message: String? {
-        guard model.list != nil, let error = model.loadError else { return nil }
-        return "This list may be out of date. \(error)"
     }
 }
 

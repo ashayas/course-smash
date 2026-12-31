@@ -160,6 +160,97 @@ final class CurriculaModelTests: XCTestCase {
         XCTAssertEqual(model.draft(all).coursesToSend, ["b"])
     }
 
+    // MARK: The newest daily choice
+
+    private static let settings: [String: Any] = ["daily_goal": 5, "short_answers": true, "time_zone": "UTC", "goals": [5]]
+
+    /// Taps "Use for daily" on an entry. The list after it has `saved`.
+    private func choose(_ key: String, then saved: [[String: Any]]) async throws {
+        let entry = try XCTUnwrap(model.list?.entry(key))
+        let choose = Task { await model.choose(entry) }
+        try await server.call("PUT", "/api/settings").reply(Self.settings)
+        try await server.call("GET", "/api/curricula").reply(Reply.curricula(saved))
+        _ = await choose.value
+    }
+
+    func testAChoiceInTheListWinsOverALostSave() async throws {
+        let list = [Reply.entry("k", "Mine", ["a"]), Reply.entry("other", "Other", ["b"])]
+        for source in ["other", CurriculaList.allKey] {
+            try await load(list)
+            model.change("k") { $0.name = "Yours"; $0.daily = true }
+            try await loseSave("k", "/api/curricula/k")
+            try await choose(source, then: list)
+            XCTAssertFalse(model.draft("k").daily)
+            let body = try await save("k", "PUT", "/api/curricula/k", answer: Reply.saved("k", list))
+            XCTAssertEqual(body as NSDictionary, ["name": "Yours"], "Saving took daily recall back from \(source)")
+        }
+    }
+
+    func testChoosingTheCurriculumItselfTicksItsBox() async throws {
+        try await load([Reply.entry("k", "Mine", ["a"])])
+        model.change("k") { $0.name = "Yours" }
+        try await choose("k", then: [Reply.entry("k", "Mine", ["a"], daily: true)])
+        XCTAssertTrue(model.draft("k").daily)
+        XCTAssertFalse(model.draft("k").dailyToSend)
+    }
+
+    func testATickAfterTheChoiceCounts() async throws {
+        try await saveOnTheWayToARecall()
+        try await choose(CurriculaList.allKey, then: [Reply.entry("k", "First", ["a"])])
+        model.change(nil) { $0.daily = true }
+        let body = try await save(nil, "PUT", "/api/curricula/k", answer: Reply.saved("k", [Reply.entry("k", "First", ["a"], daily: true)]))
+        XCTAssertEqual(body as NSDictionary, ["daily": true])
+    }
+
+    func testAChoiceUnticksAPickThatWasSaved() async throws {
+        try await load()
+        model.change(nil) { $0.picked = ["a"]; $0.daily = true }
+        _ = try await save(nil, "POST", "/api/curricula", answer: Reply.saved("k", [Reply.entry("k", nil, ["a"], daily: true)]))
+        try await choose(CurriculaList.allKey, then: [Reply.entry("k", nil, ["a"])])
+        XCTAssertFalse(model.draft(nil).daily)
+        XCTAssertFalse(model.draft(nil).changed)
+    }
+
+    func testAPickThatWasNeverSavedKeepsItsBox() async throws {
+        try await load([Reply.entry("k", "Mine", ["a"])])
+        model.change(nil) { $0.picked = ["b"]; $0.daily = true }
+        try await choose("k", then: [Reply.entry("k", "Mine", ["a"], daily: true)])
+        XCTAssertTrue(model.draft(nil).daily)
+    }
+
+    func testTheChoiceCountsWhenTheReadAfterItFails() async throws {
+        try await load([Reply.entry("k", "Mine", ["a"])])
+        model.change("k") { $0.daily = true }
+        try await loseSave("k", "/api/curricula/k")
+        let all = try XCTUnwrap(model.list?.all)
+        let choose = Task { await model.choose(all) }
+        try await server.call("PUT", "/api/settings").reply(Self.settings)
+        try await server.call("GET", "/api/curricula").drop()
+        _ = await choose.value
+        XCTAssertFalse(model.draft("k").dailyToSend)
+    }
+
+    func testAChoiceThatIsRefusedChangesNoBox() async throws {
+        try await load([Reply.entry("k", "Mine", ["a"])])
+        model.change("k") { $0.daily = true }
+        let all = try XCTUnwrap(model.list?.all)
+        let choose = Task { await model.choose(all) }
+        try await server.call("PUT", "/api/settings").refuse("No")
+        _ = await choose.value
+        XCTAssertTrue(model.draft("k").daily)
+    }
+
+    func testSavingAnotherCurriculumForDailyIsANewerChoiceToo() async throws {
+        let list = [Reply.entry("k", "Mine", ["a"]), Reply.entry("other", "Other", ["b"])]
+        try await load(list)
+        model.change("k") { $0.daily = true }
+        try await loseSave("k", "/api/curricula/k")
+        model.change("other") { $0.daily = true }
+        _ = try await save("other", "PUT", "/api/curricula/other", answer: Reply.saved("other", [list[0], Reply.entry("other", "Other", ["b"], daily: true)]))
+        XCTAssertFalse(model.draft("k").dailyToSend)
+        XCTAssertFalse(model.draft("k").daily)
+    }
+
     // MARK: How long a pick lasts
 
     /// "Recall now" with a name: it is saved, and then recall is refused.
@@ -232,6 +323,19 @@ final class CurriculaModelTests: XCTestCase {
         await retry.value
         XCTAssertNil(model.loadError)
         XCTAssertNil(model.list?.entry("k"))
+    }
+
+    func testEveryFailedRefreshIsReadOut() async throws {
+        try await load()
+        var heard: [String] = []
+        model.announce = { heard.append($0) }
+        for _ in 0..<2 {
+            let failing = Task { await model.load() }
+            try await server.call("GET", "/api/curricula").drop()
+            await failing.value
+        }
+        XCTAssertEqual(heard.count, 2)
+        XCTAssertEqual(heard.last, model.staleMessage)
     }
 
     func testAFailedReadFromBeforeSignOutIsDropped() async throws {
