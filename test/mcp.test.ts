@@ -52,7 +52,7 @@ test("the recall tools are listed beside the ones that were there", async () => 
   const names = (await client.listTools()).tools.map((t) => t.name);
   assert.deepEqual(names, [
     "create_course", "list_library", "similar_library_courses", "start_library_course", "list_courses", "get_stats", "get_course", "answer_question", "advance_course",
-    "get_daily_recall", "answer_recall_question", "skip_recall_question", "skip_recall_day", "more_recall_questions", "start_recall_session", "get_recall_settings", "update_recall_settings", "get_streak",
+    "get_daily_recall", "answer_recall_question", "skip_recall_question", "skip_recall_day", "more_recall_questions", "start_recall_session", "list_curricula", "save_curriculum", "delete_curriculum", "get_recall_settings", "update_recall_settings", "get_streak",
   ]);
   assert.match(client.getInstructions()!, /wait for the learner/);
 });
@@ -248,6 +248,7 @@ test("more questions after the set, and one course on its own", async () => {
 
   assert.match(await refuse("start_recall_session", { course_id: "nope" }), /Course not found/);
   assert.match(await refuse("more_recall_questions", { session_id: "nope" }), /doesn't exist/);
+  await refuse("more_recall_questions", { session_id: "" }); // Not a request for today's set.
 });
 
 test("settings are read and changed, and a bad change saves nothing", async () => {
@@ -332,4 +333,110 @@ test("math options are answered by letter or as shown, and the first answer isn'
     assert.equal(view.result.already_answered, false);
     question = view.recall.question;
   }
+});
+
+test("curricula: pick, save, use for daily recall, recall, change and delete", async () => {
+  const env = makeEnv();
+  await usualLearner(env, Date.now() - 10 * DAY);
+  await wideCourse(env, 8);
+  const { call, refuse } = await connect(env);
+  const empty = await call("list_curricula");
+  assert.deepEqual([empty.daily_recall_draws_from.curriculum_id, empty.curricula, empty.unfinished_session], [null, [], null]);
+  const all = empty.courses_by_topic.flatMap((g: { courses: { course_id: string }[] }) => g.courses.map((c) => c.course_id)).sort();
+  assert.deepEqual(all, [...empty.all_courses.course_ids].sort());
+
+  await refuse("save_curriculum", { name: "No courses" });
+  assert.match(await refuse("save_curriculum", { course_ids: ["nope"] }), /your own courses/);
+  const saved = await call("save_curriculum", { name: "Exam", course_ids: ["wide-course"], use_for_daily_recall: true });
+  const id = saved.saved_curriculum_id;
+  assert.deepEqual(saved.daily_recall_draws_from, { curriculum_id: id, label: "Exam" });
+  const day = await call("get_daily_recall");
+  assert.deepEqual(day.recall.draws_from, { curriculum_id: id, label: "Exam" });
+  assert.equal(day.recall.question.course.id, "wide-course");
+  assert.deepEqual((await call("get_recall_settings")).daily_recall_draws_from, { curriculum_id: id, label: "Exam" });
+
+  // Renaming leaves the courses and the source alone.
+  const renamed = await call("save_curriculum", { curriculum_id: id, name: "Finals" });
+  assert.deepEqual([renamed.curricula[0].name, renamed.curricula[0].course_ids, renamed.curricula[0].used_for_daily_recall], ["Finals", ["wide-course"], true]);
+  assert.equal((await call("update_recall_settings", { draw_from: "all" })).daily_recall_draws_from.curriculum_id, null);
+  assert.equal((await call("update_recall_settings", { daily_goal: 5 })).daily_recall_draws_from.curriculum_id, null);
+  assert.equal((await call("update_recall_settings", { draw_from: id })).daily_recall_draws_from.curriculum_id, id);
+  assert.match(await refuse("update_recall_settings", { draw_from: "nope" }), /doesn't exist/);
+  assert.equal((await call("delete_curriculum", { curriculum_id: id })).daily_recall_draws_from.curriculum_id, null);
+  assert.match(await refuse("delete_curriculum", { curriculum_id: id }), /doesn't exist/);
+});
+
+test("a session over a curriculum or picked courses shows no key, and can be carried on with", async () => {
+  const env = makeEnv();
+  await usualLearner(env, Date.now() - 10 * DAY);
+  await wideCourse(env, 8);
+  const { call, refuse } = await connect(env);
+  for (const args of [{}, { course_id: "c1", course_ids: ["c1"] }]) assert.match(await refuse("start_recall_session", args), /exactly one/);
+  const { saved_curriculum_id: id } = await call("save_curriculum", { name: "Both", course_ids: ["c1", "wide-course"] });
+  const started = await call("start_recall_session", { curriculum_id: id });
+  assert.deepEqual([started.recall.scope, started.recall.draws_from], ["curriculum", { label: "Both" }]);
+  assert.ok(!keys(started).some((k) => /correct_(index|option)|reference|source_url|concept/.test(k)));
+  const { session_id, question } = started.recall;
+  const { correct_index } = await findRow(env, question.question_id);
+  const answered = await call("answer_recall_question", { question_id: question.question_id, response: String.fromCharCode(65 + correct_index!) });
+  assert.deepEqual([answered.result.verdict, answered.recall.session_id], ["correct", session_id]);
+  assert.equal((await call("list_curricula")).unfinished_session.session_id, session_id);
+  assert.equal((await call("start_recall_session", { session_id })).recall.progress.answered, 1);
+  assert.equal((await call("start_recall_session", { course_ids: ["wide-course", "c1"] })).recall.session_id, session_id);
+});
+
+test("nothing passed names the course to carry on with, and accounts are kept apart", async () => {
+  const env = makeEnv();
+  await wideCourse(env, 4);
+  await addCourse(env, "new-course", null, null, [{ status: "active", catalogModule: null, concepts: ["x"], questions: [{ id: "x-q", concept: "x" }] }], Date.now());
+  const { call, refuse } = await connect(env);
+  assert.match(await refuse("start_recall_session", { course_ids: ["new-course"] }), /No modules passed here yet.*course_id new-course/);
+  const { saved_curriculum_id: id } = await call("save_curriculum", { course_ids: ["wide-course"] });
+  await getLearner(env, "ben", ZONE);
+  const ben = await connect(env, "ben");
+  assert.deepEqual((await ben.call("list_curricula")).curricula, []);
+  for (const [tool, args] of [["start_recall_session", { curriculum_id: id }], ["save_curriculum", { curriculum_id: id, name: "mine" }], ["delete_curriculum", { curriculum_id: id }], ["update_recall_settings", { draw_from: id }]] as const) {
+    assert.match(await ben.refuse(tool, args), /doesn't exist/);
+  }
+});
+
+test("save_curriculum refuses what it can't save, and clears a name or the daily source when asked", async () => {
+  const env = makeEnv();
+  await wideCourse(env, 4);
+  const { call, refuse } = await connect(env);
+  await refuse("save_curriculum", { curriculum_id: "", name: "Exam", course_ids: ["wide-course"], use_for_daily_recall: true });
+  assert.match(await refuse("save_curriculum", { name: "Exam" }), /Send course_ids/);
+  assert.equal((await rows(env, "SELECT id FROM curricula")).length, 0);
+  const { saved_curriculum_id: id } = await call("save_curriculum", { name: "Exam", course_ids: ["wide-course"], use_for_daily_recall: true });
+  const plain = await call("save_curriculum", { curriculum_id: id, name: "", use_for_daily_recall: false });
+  assert.deepEqual([plain.curricula[0].name, plain.daily_recall_draws_from.curriculum_id], [null, null]);
+  // One that has lost its last course can't be the source, by either tool.
+  await env.DB.prepare("DELETE FROM courses WHERE id = 'wide-course'").run();
+  assert.match(await refuse("save_curriculum", { curriculum_id: id, name: "Kept?", use_for_daily_recall: true }), /no courses left/);
+  assert.match(await refuse("update_recall_settings", { draw_from: id }), /no courses left/);
+  assert.equal((await call("list_curricula")).curricula[0].name, null);
+});
+
+test("sessions: five more, taken over by a later one, another day, another account", async () => {
+  const env = makeEnv();
+  await usualLearner(env, Date.now() - 10 * DAY);
+  await wideCourse(env, 14);
+  const { call, refuse } = await connect(env);
+  const first = await call("start_recall_session", { course_ids: ["wide-course"] });
+  const id = first.recall.session_id;
+  assert.equal((await call("more_recall_questions", { session_id: id })).recall.progress.total, 14);
+  await getLearner(env, "ben", ZONE);
+  const ben = await connect(env, "ben");
+  assert.match(await ben.refuse("start_recall_session", { session_id: id }), /doesn't exist/);
+  assert.match(await ben.refuse("more_recall_questions", { session_id: id }), /doesn't exist/);
+  assert.match(await ben.refuse("start_recall_session", { course_ids: ["wide-course"] }), /your own courses/);
+  assert.match(await ben.refuse("save_curriculum", { course_ids: ["wide-course"] }), /your own courses/);
+  assert.match(await ben.refuse("answer_recall_question", { question_id: first.recall.question.question_id, response: "A" }), /doesn't exist/);
+
+  await call("start_recall_session", { course_id: "wide-course" });
+  const left = await call("start_recall_session", { session_id: id });
+  assert.deepEqual([left.recall.status, left.recall.question], ["empty", null]);
+  assert.match(left.recall.message, /moved to one you started later/);
+  await env.DB.prepare("UPDATE recall_sessions SET day = '2020-01-01'").run();
+  assert.match(await refuse("start_recall_session", { session_id: id }), /another day/);
 });
