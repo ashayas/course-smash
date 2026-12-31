@@ -517,7 +517,9 @@ async function findRow(env: Env, key: string, id: string) {
 /** What a client that takes answers as letters needs before it submits one: the options, and whether it is closed. */
 export async function recallChoices(env: Env, owner: string | null, id: string) {
   const row = await findRow(env, ownerKey(owner), id);
-  return { options: row.options ? (JSON.parse(row.options) as string[]) : null, answered: row.status === "answered" };
+  // A course question can be answered on the course screen first, which closes it here only on the next read.
+  const inCourse = row.course_question_id && (await env.DB.prepare("SELECT 1 FROM answers WHERE question_id = ?").bind(row.course_question_id).first());
+  return { options: row.options ? (JSON.parse(row.options) as string[]) : null, answered: row.status === "answered" || Boolean(inCourse) };
 }
 
 const findSession = (env: Env, key: string, id: string | null) =>

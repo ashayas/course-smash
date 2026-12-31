@@ -73,6 +73,7 @@ test("a day's set, start to finish, with no key shown before an answer", async (
     // The only right-answer fields are in `result`, for the question just answered.
     assert.ok(!keys({ recall: view.recall, streak: view.streak }).some((k) => /correct_(index|option)|reference|source_url/.test(k)));
     assert.ok(!JSON.stringify(view.recall).includes("Because"));
+    assert.ok(!("concept" in question) && !("detail" in question));
     assert.equal(question.kind, "mcq");
     assert.equal(question.number, answered + 1);
     const wrong = answered === 0;
@@ -111,6 +112,53 @@ test("multiple choice takes a letter or the option's text, and refuses a number"
   }
 });
 
+test("a letter wins over an option whose text is a letter, and numeric options still need a letter", async () => {
+  const env = makeEnv();
+  await wideCourse(env, 6);
+  const { call, refuse } = await connect(env);
+  const set = (id: string, options: string[]) => env.DB.prepare("UPDATE recall_questions SET options = ?, correct_index = 1 WHERE id = ?").bind(JSON.stringify(options), id).run();
+  const first = (await call("get_daily_recall")).recall.question.question_id;
+  await set(first, ["B", "A", "D", "C"]);
+  const letters = await call("answer_recall_question", { question_id: first, response: "B" });
+  assert.equal(letters.result.verdict, "correct");
+  const second = letters.recall.question.question_id;
+  await set(second, ["12", "6", "4", "8"]);
+  assert.match(await refuse("answer_recall_question", { question_id: second, response: "4" }), /letter of the option/);
+  assert.equal((await call("answer_recall_question", { question_id: second, response: "B" })).result.verdict, "correct");
+});
+
+test("a course question answered in the course first is reported as already answered", async () => {
+  const env = makeEnv();
+  await usualLearner(env, Date.now() - 10 * DAY);
+  const { call } = await connect(env);
+  await call("get_daily_recall");
+  const row = (await one<Row & { course_question_id: string }>(env, "SELECT * FROM recall_questions WHERE origin = 'course'"))!;
+  await call("answer_question", { question_id: row.course_question_id, response: "1" });
+  const late = await call("answer_recall_question", { question_id: row.id, response: "A" });
+  assert.equal(late.result.already_answered, true);
+  assert.equal(late.result.verdict, "incorrect");
+});
+
+test("a client that sends no zone can't put back one another device just changed", async () => {
+  const env = makeEnv();
+  await getLearner(env, null, ZONE, Date.now() - DAY);
+  // The phone's change lands between this call's read of the learner and its write.
+  const { prepare } = env.DB;
+  let raced = false;
+  env.DB.prepare = (sql: string) => {
+    if (!raced && sql.startsWith("UPDATE learners SET time_zone")) {
+      raced = true;
+      const phone = prepare.call(env.DB, "UPDATE learners SET time_zone = 'America/Vancouver'");
+      const ours = prepare.call(env.DB, sql);
+      return { bind: (...values: unknown[]) => ({ run: async () => { await phone.run(); return ours.bind(...values).run(); } }) } as unknown as D1PreparedStatement;
+    }
+    return prepare.call(env.DB, sql);
+  };
+  await getLearner(env, null);
+  assert.ok(raced);
+  assert.equal((await one<{ time_zone: string }>(env, "SELECT time_zone FROM learners"))!.time_zone, "America/Vancouver");
+});
+
 test("a second answer isn't graded, and says so", async () => {
   const env = makeEnv();
   await wideCourse(env, 6);
@@ -129,12 +177,14 @@ test("a short answer goes to the grader as written, and isn't saved when grading
   const env = makeEnv();
   await wideCourse(env, 6);
   const { call, refuse } = await connect(env);
-  t.mock.method(globalThis, "fetch", async () => { throw new Error("no network in tests"); });
+  const sent: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: { body: string }) => { sent.push(init.body); throw new Error("no network in tests"); });
   const { question } = (await call("get_daily_recall")).recall;
   await env.DB.prepare("UPDATE recall_questions SET kind = 'short', options = NULL, correct_index = NULL WHERE id = ?").bind(question.question_id).run();
   assert.equal((await call("get_daily_recall")).recall.question.options, null);
   // Nothing here reaches a model, so reaching the grader is what fails. A letter is an answer like any other.
   assert.match(await refuse("answer_recall_question", { question_id: question.question_id, response: "B" }), /couldn't grade/);
+  assert.equal(JSON.parse(sent[0]!).state.learner_answer, "B");
   assert.equal((await findRow(env, question.question_id)).status, "set");
 });
 

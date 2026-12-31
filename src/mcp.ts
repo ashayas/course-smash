@@ -31,6 +31,7 @@ const lettered = (options: string[]) => options.map((option, i) => ({ letter: le
 
 function recallForModel(recall: Recall) {
   const { status, lead, scope, session, course_id, total, answered, correct, marks, more_available, coming_back } = recall;
+  // The subtopic's name is left out until the answer, because it can give the answer away.
   // A skipped day has no question to ask until the skip is undone.
   const q = status === "skipped" ? null : recall.question;
   return {
@@ -39,7 +40,7 @@ function recallForModel(recall: Recall) {
     more_available,
     question: q && {
       question_id: q.id, number: q.number, kind: q.kind, prompt: q.prompt, options: q.options && lettered(q.options),
-      figure_alt: q.figure_alt, concept: q.concept, detail: q.detail, why: q.why, new: q.new,
+      figure_svg: q.figure, figure_alt: q.figure_alt, why: q.why, new: q.new, last_seen_days: q.last_seen_days,
       course: q.course && { id: q.course.id, title: q.course.title ?? q.course.prompt },
     },
     coming_back,
@@ -53,18 +54,21 @@ function settingsForModel({ daily_goal, short_answers, time_zone, goals, recall_
   return { daily_goal, daily_goal_choices: goals, short_answers, time_zone, courses: recall_courses.map(({ id, title, included, detail }) => ({ course_id: id, title, included, detail })) };
 }
 
-/** A multiple-choice answer as the index the grader takes: from its letter, or the option's own text. Null if it is neither. */
+/**
+ * A multiple-choice answer as the index the grader takes: from its letter, or else the option's own text. Null if it
+ * is neither. A bare number is always refused, even when it is an option's text, since it could mean a position.
+ */
 function choiceIndex(options: string[], response: string) {
   const said = response.trim();
-  const exact = options.indexOf(said);
-  if (exact >= 0) return exact;
   const match = said.match(/^\(?([a-z])[).]?$/i);
   const index = match ? match[1]!.toUpperCase().charCodeAt(0) - 65 : -1;
-  return index >= 0 && index < options.length ? index : null;
+  if (index >= 0 && index < options.length) return index;
+  const exact = /^\d+$/.test(said) ? -1 : options.indexOf(said);
+  return exact >= 0 ? exact : null;
 }
 
 const RECALL_RULES =
-  "Ask one question at a time: show the prompt and every option with its letter (describe figure_alt if there is one), then stop and wait for the learner's own answer. " +
+  "Ask one question at a time: show the prompt and every option with its letter (if it has a figure, describe what figure_svg shows, with every label and number on it, because the learner can't see it), then stop and wait for the learner's own answer. " +
   "Never answer for them, suggest an answer, or hint before they have answered.";
 
 const INSTRUCTIONS =
