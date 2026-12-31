@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AnswerError, answerQuestion, deleteCourse } from "../src/agent";
+import { findCurriculum, updateCurriculum } from "../src/curricula";
 import { setRecallSkipped, getLearner } from "../src/days";
 import { NothingPassed, answerRecall, changeRecallSettings, curriculaView, moreRecall, recallSettings, removeCourse, removeCurriculum, skipRecall, saveCurriculum, startCourseRecall, startCurriculumRecall, today } from "../src/recall";
 import { DAY, ZONE, addBank, addCourse, makeEnv, one, rows } from "./world";
@@ -49,6 +50,24 @@ test("save, rename, change and delete a curriculum", async () => {
   assert.equal(changed.curricula[0]!.name, "Platform exam");
   assert.deepEqual((await removeCurriculum(env, null, made.id, ZONE)).curricula, []);
   assert.equal((await rows(env, "SELECT id FROM courses")).length, 3);
+});
+
+test("a save that leaves the name out can't undo a rename arriving at the same moment", async () => {
+  const env = await three();
+  const { id } = await saveCurriculum(env, null, null, { name: "Exam", course_ids: ["a"] }, ZONE);
+  const slow = { ...env, DB: Object.assign(Object.create(env.DB), {
+    prepare: (sql: string) => env.DB.prepare(sql),
+    batch: async (statements: D1PreparedStatement[]) => {
+      await updateCurriculum(env, null, id, { name: "Finals" });
+      return env.DB.batch(statements);
+    },
+  }) };
+  await updateCurriculum(slow, null, id, {});
+  assert.equal((await findCurriculum(env, null, id)).name, "Finals");
+  await updateCurriculum(slow, null, id, { course_ids: ["b"] });
+  const after = await findCurriculum(env, null, id);
+  assert.equal(after.name, "Finals");
+  assert.deepEqual(after.course_ids, ["b"]);
 });
 
 test("a bad choice saves nothing, and accounts are kept apart", async () => {
