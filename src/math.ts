@@ -468,8 +468,10 @@ export function normalizeTexts(texts: string[], debug = false): string[] {
 
 const AXIS = String.raw`[-+=<>]|\\(?:cdot|times|oplus|otimes|cup|cap|le|ge|leq|geq|to)(?![A-Za-z])`;
 const DOTS = new RegExp(String.raw`(?<before>(?:${AXIS})\s*)?\\dots(?![A-Za-z])(?=(?<after>\s*(?:${AXIS}))?)`, "g");
+/** \sqrt takes one character unless it has braces: \sqrt12 is the root of 1, then a 2. */
+const roots = (tex: string) => tex.replace(/\\sqrt\s*(?:([-−]?(?:\d+(?:\.\d+)?|[A-Za-z](?![A-Za-z])))|\(([^()]*)\))/g, (_, one?: string, group?: string) => `\\sqrt{${one ?? group}}`);
 /**
- * \\dots and \\operatorname as commands every client can set. The iPhone app's typesetter knows neither, and the versions
+ * \dots and \operatorname as commands every client can set. The iPhone app's typesetter knows neither, and the versions
  * already installed would show their names. Dots sit on the axis next to an operator and on the baseline in a list.
  */
 const plainCommands = (tex: string) =>
@@ -488,8 +490,8 @@ const isCode = (text: string) => { let plain = ""; eachPlain(text, (part) => { p
  */
 const finish = (text: string) =>
   text.replace(/```[\s\S]*?```|`[^`\n]+`|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]/g, (m) => {
-    if (m[0] === "`") return m;
-    const tex = plainCommands(spellSymbols(m)).replace(/([\^_])([-−+]?\d+\.\d+|[-−+]?\d{2,}|[-−+]\d|[-−](?:[A-Za-z]|\\[A-Za-z]+))/g, "$1{$2}");
+    if (m[0] === "`" || m.includes("\\verb")) return m;
+    const tex = roots(plainCommands(spellSymbols(m))).replace(/([\^_])([-−+]?\d+\.\d+|[-−+]?\d{2,}|[-−+]\d|[-−](?:[A-Za-z]|\\[A-Za-z]+))/g, "$1{$2}");
     return m[1] === "(" ? tex.replace(/(?<!\\)%[^\n]*\n/g, "\n").replace(/\s*\n\s*/g, " ") : tex;
   });
 /** Whether a rewrite ended or began a formula in the middle of a number, which would change its value. */

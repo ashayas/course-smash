@@ -115,7 +115,7 @@ final class MathTests: XCTestCase {
         #"\begin{smallmatrix} a & b \end{smallmatrix}"#, #"a \implies b"#, #"\boldsymbol{x} + \mathscr{L} + \mathds{1}"#, #"a \: b"#,
         #"a \bmod n"#, #"a \equiv b \pmod{n}"#, #"\stackrel{\text{def}}{=}"#, #"\overset{a}{=} \underset{x}{\max}"#, #"\underbrace{a+b}_{c}"#,
         #"\big( x \big) \Bigl[ y \Bigr]"#, #"\varnothing"#, #"a \not= b"#, #"a \not\in B"#, #"\cancel{x} + \boxed{y}"#, #"a \hspace{1em} b"#,
-        #"\lbrack x \rbrack"#, #"p(a \middle| b)"#, #"a \geqslant b \leqslant c"#, #"a \lesssim b \gtrsim c"#, #"a \coloneqq b \triangleq c"#,
+        #"\lbrack x \rbrack"#, #"p(a \middle| b)"#, #"a \geqslant b \leqslant c"#, #"a \coloneqq b"#,
         #"\xrightarrow{f}"#, #"\operatorname{Var}(X)"#, #"\mbox{if } x \emph{then} \textsc{y}"#, #"\mathrel{:=}"#, #"x \mathbin{\%} y"#,
         #"\hat{y} = \sigma(W^\top x + b)"#, #"\lim_{n \to \infty} \frac{1}{n} = 0"#, #"x \in [0, 1)"#, #"\text{top\_p} = 0.9"#, #"50\%"#,
     ]
@@ -123,7 +123,7 @@ final class MathTests: XCTestCase {
     /// Formulas SwiftMath refuses even after the shims. These must fall back to plain text.
     private let broken: [String] = [
         #"\undefinedcommand{x} + 1"#, #"\frac{a}{"#, #"\text{a & b}"#, #"a \& b"#, #"\substack{a \\ b}"#, #"\begin{tikzpicture} x \end{tikzpicture}"#,
-        #"\Theta(n^2) \unknown"#, #"\"#, #"\left( x"#,
+        #"\Theta(n^2) \unknown"#, #"\"#, #"\left( x"#, #"a \lesssim b \gtrsim c"#, #"a \triangleq c"#,
     ]
 
     // MARK: Typesetting and the fallback

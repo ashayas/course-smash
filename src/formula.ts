@@ -209,6 +209,11 @@ function write(pieces: Piece[]) {
     const p = pieces[i]!;
     if (p.tex === "\\sqrt") {
       const next = pieces[i + 1];
+      if (next?.kind === "op" && next.tex === "-" && ["var", "num"].includes(pieces[i + 2]?.kind ?? "")) {
+        out += `\\sqrt{-${pieces[i + 2]!.tex}}`;
+        i += 2;
+        continue;
+      }
       if (next?.kind === "open" && next.text === "(") {
         const close = partner(pieces, i + 1);
         if (close > 0) {
@@ -236,7 +241,7 @@ export const spellSymbols = (tex: string) =>
     if (c[0] === "\\") return c;
     const table = c[0]! in RAISED ? RAISED : c[0]! in LOWERED ? LOWERED : null;
     if (table) return `${table === RAISED ? "^" : "_"}{${[...c].map((x) => table[x]).join("")}}`;
-    const command = c in GREEK ? `\\${GREEK[c]}` : c in BLACKBOARD ? `\\mathbb{${BLACKBOARD[c]}}` : c in SYMBOLS ? SYMBOLS[c]!.tex : c === "−" ? "-" : c === "…" ? "\\ldots" : c === "⋯" ? "\\cdots" : c === "‖" ? "\\|" : null;
+    const command = c in GREEK ? `\\${GREEK[c]}` : c in BLACKBOARD ? `\\mathbb{${BLACKBOARD[c]}}` : c in SYMBOLS ? SYMBOLS[c]!.tex : c === "−" ? "-" : c === "…" ? "\\ldots" : c === "⋯" ? "\\cdots" : c === "‖" ? "\\|" : c === "√" ? "\\sqrt" : null;
     return command ? command + (/[A-Za-z]$/.test(command) && /[A-Za-z]/.test(tex[at + c.length] ?? "") ? " " : "") : c;
   });
 /** Unicode inside a script or an argument, as LaTeX. */

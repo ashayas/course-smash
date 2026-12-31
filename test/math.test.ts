@@ -225,7 +225,8 @@ test("a recursion tree is only drawn for work it can show", () => {
   const drawn = (prompt: string) => explainVisual({ prompt, options: null, correct_index: null, reference: null })?.type ?? null;
   assert.equal(drawn("Solve T(n)=2T(n/2)+n."), "recursion_tree");
   assert.equal(drawn("Solve T(n) = 2T(n/2) + O(n), then compare."), "recursion_tree");
-  for (const work of ["n log n", "O(n log n)", "O(n) * log n", "n^3", "n - 1", "n·log n", "n^2.5", "n!", "1.5"]) assert.notEqual(drawn(`Solve T(n)=2T(n/2)+${work} by hand.`), "recursion_tree", work);
+  for (const text of ["What does T(n) = T(n-1) + n solve to?", r`Solve \(T(n) = 2T(n/2) + \Theta(n)\)`, "T(n) = T(n/2) + 1"]) assert.equal(drawn(text), "recursion_tree", text);
+  for (const work of ["n log n", "O(n log n)", "O(n) * log n", "n^3", "n - 1", "n·log n", "n^2.5", "n!", "1.5", "n⁴", "nⁿ", r`n \ln n`, "n (log n)", "n x"]) assert.notEqual(drawn(`Solve T(n)=2T(n/2)+${work} by hand.`), "recursion_tree", work);
 });
 
 test("a drawing's label is never cut inside a character", () => {
@@ -272,4 +273,13 @@ test("code without backticks, and a pattern's own backslashes, are left alone", 
     r`In Java the pattern "\\(a\\)" is a regex for (a).`,
   ]) assert.equal(normalizeMath(text), text);
   assert.equal(normalizeMath("If x_i > 0, return to T(n) = O(n^2); otherwise stop."), r`If \(x_i > 0\), return to \(T(n) = O(n^2)\); otherwise stop.`);
+});
+
+test("a root covers all of what follows it", () => {
+  assert.equal(normalizeMath("The value √−1 is imaginary."), r`The value \(\sqrt{-1}\) is imaginary.`);
+  assert.equal(normalizeMath(r`\(√2 + \sqrt12 + \sqrt(n+1) + \sqrt{3} + \sqrt[3]{8}\)`), r`\(\sqrt{2} + \sqrt{12} + \sqrt{n+1} + \sqrt{3} + \sqrt[3]{8}\)`);
+});
+
+test("literal text inside a formula stays literal", () => {
+  assert.equal(normalizeMath(r`\(\verb|x^23|\)`), r`\(\verb|x^23|\)`);
 });
