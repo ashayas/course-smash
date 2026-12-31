@@ -240,6 +240,11 @@ test("a power keeps its whole exponent, whichever delimiters were used", () => {
   assert.equal(normalizeMath(r`So \(e^-x + a_12\) and \(x^2 + 2^{10}\).`), r`So \(e^{-x} + a_{12}\) and \(x^2 + 2^{10}\).`);
 });
 
+test("a command with arguments in an exponent keeps them", () => {
+  for (const text of [r`\(e^-\frac{x}{2}\)`, r`\(e^-\sqrt{x}\)`, r`\(e^-\mathbf{w}\)`]) assert.equal(normalizeMath(text), text);
+  assert.equal(normalizeMath(r`\(e^-\lambda t + x^-\infty\)`), r`\(e^{-\lambda} t + x^{-\infty}\)`);
+});
+
 test("a LaTeX comment does not hide what follows it", () => {
   assert.equal(normalizeMath("So \\(a + % first\nb\\) holds."), r`So \(a + b\) holds.`);
 });
@@ -272,6 +277,7 @@ test("code without backticks, and a pattern's own backslashes, are left alone", 
     "In C, what does int x = a^b; do?", "if (x_i > 0) return x_i;", "What does SELECT a_b FROM t WHERE x_1 = 2 return?", "for (i = 0; i < n^2; i++) { a[i] = x_i; }",
     r`In Java the pattern "\\(a\\)" is a regex for (a).`,
   ]) assert.equal(normalizeMath(text), text);
+  for (const text of ["A double loop (i, j < n) costs Θ(n²) steps.", "A long prefix costs O(n^2)."]) assert.notEqual(normalizeMath(text), text);
   assert.equal(normalizeMath("If x_i > 0, return to T(n) = O(n^2); otherwise stop."), r`If \(x_i > 0\), return to \(T(n) = O(n^2)\); otherwise stop.`);
 });
 

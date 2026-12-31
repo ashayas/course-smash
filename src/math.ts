@@ -480,9 +480,11 @@ const plainCommands = (tex: string) =>
     .replace(/\\operatorname\{([A-Za-z]+)\}(\s*(?=[A-Za-z0-9\\]))?/g, (m, name: string, gap?: string) => `\\mathrm{${name}}${gap === undefined ? "" : "\\,"}`);
 
 /** Lines of a program or a query typed without backticks: "int x = a^b;", "return x_i;", "SELECT a_b FROM t". */
-const CODE = /(?<!\\)\b(?:int|float|double|char|bool|const|unsigned|long)\s+\*?[A-Za-z_]\w*\s*(?:=|;|\[|\()|\breturn\s+(?=[\w ]*[_([\d+*/])[\w.()[\]+*/ -]{1,40};|;\s*(?:$|\n|\})|\bSELECT\s[\s\S]+?\sFROM\s|\bdef \w+\(|\b(?:for|while|if)\s*\([^)]*\)\s*(?:\{|return\b)/;
+const CODE = /(?<!\\)\b(?:int|float|double|char|bool|const|unsigned|long)\s+\*?[A-Za-z_]\w*\s*(?:=|;|\[|\()[^;]*;|\breturn\s+(?=[\w ]*[_([\d+*/])[\w.()[\]+*/ -]{1,40};|;\s*(?:$|\n|\})|\bSELECT\s[\s\S]+?\sFROM\s|\bdef \w+\(|\b(?:for|while|if)\s*\([^)]*\)\s*(?:\{|return\b)/;
 const isCode = (text: string) => { let plain = ""; eachPlain(text, (part) => { plain += part; return part; }); return CODE.test(plain); };
 
+/** A power or an index of more than one character. A command only when it is a letter: \frac and the like have arguments. */
+const EXPONENT = new RegExp(String.raw`([\^_])([-−+]?\d+\.\d+|[-−+]?\d{2,}|[-−+]\d|[-−](?:[A-Za-z]|\\(?:${[...new Set(Object.values(GREEK)), "infty"].join("|")})(?![A-Za-z])))`, "g");
 /**
  * The last touches inside formulas, whoever wrote their delimiters. 2^31 and x^-1 raise only one character in LaTeX,
  * so what was meant gets braces. The clients read an inline formula on one line, so line breaks become spaces, and a
@@ -491,7 +493,7 @@ const isCode = (text: string) => { let plain = ""; eachPlain(text, (part) => { p
 const finish = (text: string) =>
   text.replace(/```[\s\S]*?```|`[^`\n]+`|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]/g, (m) => {
     if (m[0] === "`" || m.includes("\\verb")) return m;
-    const tex = roots(plainCommands(spellSymbols(m))).replace(/([\^_])([-−+]?\d+\.\d+|[-−+]?\d{2,}|[-−+]\d|[-−](?:[A-Za-z]|\\[A-Za-z]+))/g, "$1{$2}");
+    const tex = roots(plainCommands(spellSymbols(m))).replace(EXPONENT, "$1{$2}");
     return m[1] === "(" ? tex.replace(/(?<!\\)%[^\n]*\n/g, "\n").replace(/\s*\n\s*/g, " ") : tex;
   });
 /** Whether a rewrite ended or began a formula in the middle of a number, which would change its value. */
