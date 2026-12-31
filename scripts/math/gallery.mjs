@@ -1,11 +1,11 @@
 // Puts the before-and-after captures of every sample math question on one page, for a person to look over
 // before any stored content is rewritten.
 //
-//   node scripts/math/gallery.mjs data/gallery data/math-gallery.html [--report data/rewrite.json] [--audit data/audit.json]
+//   node scripts/math/gallery.mjs data/gallery data/math-gallery.html [--report data/rewrite.json] [--audit data/audit.json] [--skip array,bst]
 //
 // It expects data/gallery/<web|ios|android>/<before|after>/NN-<sample id>-<stem|verdict>.png, as the capture
 // runs of each client leave them. The page links to the files where they are, so open it on this machine.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { SAMPLES } from "./samples.mjs";
 
@@ -19,14 +19,19 @@ const dir = resolve(dirArg);
 const escape = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const CLIENTS = [["web", "Web"], ["ios", "iPhone"], ["android", "Android"]];
 
+// Captures are found by sample id, so older ones still match after a sample is added and the numbers move.
 const shot = (client, state, name) => {
-  const path = join(dir, client, state, `${name}.png`);
-  return existsSync(path) ? `<a href="file://${path}"><img src="file://${path}" loading="lazy" alt=""></a>` : `<div class="missing">not captured</div>`;
+  const folder = join(dir, client, state);
+  const file = existsSync(folder) ? readdirSync(folder).find((f) => f.replace(/^\d+-/, "").replace(/\.(png|jpg)$/, "") === name) : null;
+  const path = file ? join(folder, file) : null;
+  return path ? `<a href="file://${path}"><img src="file://${path}" loading="lazy" alt=""></a>` : `<div class="missing">not captured</div>`;
 };
 const row = (name, label) => `<div class="label">${label}</div>` + CLIENTS.map(([client]) => ["before", "after"].map((state) => `<div class="cell ${state}">${shot(client, state, name)}</div>`).join("")).join("");
 
-const sections = SAMPLES.map((s, i) => {
-  const name = `${String(i + 1).padStart(2, "0")}-${s.id}`;
+const skip = new Set((option("--skip") ?? "").split(","));
+const shown = SAMPLES.filter((s) => !skip.has(s.id));
+const sections = shown.map((s, i) => {
+  const name = s.id;
   const changed = s.raw ? "The text is rewritten." : "The text was already right; only the rendering changes.";
   const drawing = [s.visual ? `a data-built ${s.visual.type} in the question` : null, s.explains ? `a ${s.explains.replace("_", " ")} with the verdict` : null].filter(Boolean).join(" and ");
   const source = s.raw
@@ -70,7 +75,7 @@ const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>
   table { border-collapse: separate; border-spacing: 0 4px; margin: 10px 0 20px; } td, th { background: #1f1f1d; padding: 9px 16px; text-align: left; } th { color: #a3a3a0; font-weight: 400; }
 </style></head><body>
 <h1>Math questions, before and after</h1>
-<p class="muted">${SAMPLES.length} questions, one of each kind the audit found. "Before" is the app as it is in production, with the text as a model wrote it. "After" is this branch, with the text rewritten into one form, typeset on each client, and the new drawings. Pictures with a green edge are the new ones. Click any picture to open it at full size.</p>
+<p class="muted">${shown.length} questions, one of each kind the audit found. "Before" is the app before this change, with the text as a model wrote it. "After" shows the same stored text: the server puts the math into one form as it sends the question, and each client typesets it. Pictures with a green edge are the new ones. Click any picture to open it at full size.</p>
 ${sections}
 ${numbers}
 </body></html>`;
