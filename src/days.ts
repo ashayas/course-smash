@@ -11,7 +11,7 @@ const ROLLOVER_HOUR = 3;
 export const DAY_GOAL = 5;
 const REST_EVERY = 7;
 const MAX_REST = 2;
-const GOALS = [5, 10, 15, 20];
+export const GOALS = [5, 10, 15, 20];
 
 /** The key for a learner in the recall tables. The admin account is owner NULL elsewhere, and '' here. */
 export const ownerKey = (owner: string | null) => owner ?? "";
@@ -68,7 +68,9 @@ export async function getLearner(env: Env, owner: string | null, zone?: string |
   const moved = sent !== null && sent !== learner.time_zone;
   if (moved || !learner.last_seen_at || now - learner.last_seen_at > 3_600_000) {
     learner = { ...learner, time_zone: moved ? sent : learner.time_zone, last_seen_at: now };
-    await env.DB.prepare("UPDATE learners SET time_zone = ?, last_seen_at = ? WHERE owner = ?").bind(learner.time_zone, now, key).run();
+    // The zone is written only when the client sent a new one, so a client that sends none can't put back a zone
+    // another device has just changed.
+    await env.DB.prepare("UPDATE learners SET time_zone = COALESCE(?, time_zone), last_seen_at = ? WHERE owner = ?").bind(moved ? sent : null, now, key).run();
   }
   return learner;
 }

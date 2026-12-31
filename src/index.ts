@@ -4,8 +4,7 @@ import { authenticate, authenticateBasic, clearedSessionCookie, ownerOf, session
 import { type EmbedMessage, consume, sweep } from "./embeddings";
 import { IconSchema } from "./icon";
 import { createMcpServer } from "./mcp";
-import { getLearner, saveSettings, settingsView } from "./days";
-import { answerRecall, checkRecallCourses, courseRecall, moreRecall, recallCourses, setRecallCourses, skipRecall, skipRecallDay, startCourseRecall, today, yourCatalogCourse } from "./recall";
+import { answerRecall, changeRecallSettings, courseRecall, moreRecall, recallSettings, skipRecall, skipRecallDay, startCourseRecall, today, yourCatalogCourse } from "./recall";
 import { appConfig, filterCatalog, withInsights } from "./views";
 
 const PUBLIC_PATHS = new Set(["/login", "/styles.css", "/favicon.svg", "/login.js", "/login-city.js", "/city.js", "/og.png", "/privacy", "/support", "/press"]);
@@ -92,18 +91,15 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, path
 
   if (path === "/api/today" && method === "GET") return json(await today(env, owner, zone));
   // recall_courses: the learner's courses, each with whether it feeds daily recall. See src/recall.ts.
-  if (path === "/api/settings" && method === "GET") {
-    return json({ ...settingsView(await getLearner(env, owner, zone)), recall_courses: await recallCourses(env, owner, zone) });
-  }
+  if (path === "/api/settings" && method === "GET") return json(await recallSettings(env, owner, zone));
   if (path === "/api/settings" && method === "PUT") {
     const body = (await request.json().catch(() => null)) as { daily_goal?: unknown; short_answers?: unknown; recall_courses?: unknown } | null;
-    // Checked before anything is saved, so a bad request changes nothing.
-    const choices = body?.recall_courses === undefined ? [] : await checkRecallCourses(env, owner, body.recall_courses);
-    if (!choices) return json({ error: "Pick from your own courses." }, 400);
-    const saved = await saveSettings(env, await getLearner(env, owner, zone), body ?? {});
-    if (!saved) return json({ error: "Pick one of the choices on the screen." }, 400);
-    await setRecallCourses(env, owner, choices, zone);
-    return json({ ...saved, recall_courses: await recallCourses(env, owner, zone) });
+    try {
+      return json(await changeRecallSettings(env, owner, body ?? {}, zone));
+    } catch (error) {
+      if (error instanceof AnswerError) return json({ error: error.message }, error.status);
+      throw error;
+    }
   }
   if (path === "/api/recall/more" && method === "POST") {
     // `session` adds to a "Recall this course" session; without it, to today's set.
