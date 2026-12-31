@@ -2,6 +2,7 @@ package app.coursesmash.android.ui
 
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -106,5 +107,8 @@ val LocalInk = compositionLocalOf { Theme.Paper }
 
 /** True when looping art should hold still: animations are off in system settings, or a UI test asked. */
 val LocalStill = compositionLocalOf { false }
+
+/** Brings an item to the top: a short scroll, or a jump when things should hold still. */
+suspend fun LazyListState.reveal(index: Int, still: Boolean) = if (still) scrollToItem(index) else animateScrollToItem(index)
 
 val Dp.half: Dp get() = this / 2

@@ -75,6 +75,7 @@ import app.coursesmash.android.ui.isFormula
 import app.coursesmash.android.ui.panel
 import app.coursesmash.android.ui.percent
 import app.coursesmash.android.ui.plain
+import app.coursesmash.android.ui.reveal
 import app.coursesmash.android.ui.tag
 import kotlinx.coroutines.launch
 
@@ -88,13 +89,14 @@ fun CourseScreen(app: AppModel, id: String) {
     var confirmingDelete by remember { mutableStateOf(false) }
     var deleteError by remember { mutableStateOf<String?>(null) }
     val list = rememberLazyListState()
+    val still = LocalStill.current
     val announcer = LocalView.current
 
     LaunchedEffect(model) { model.start() }
     LaunchedEffect(model.stage) {
         // A new question starts at its top, as focus moves there on the web.
         when (model.stage) {
-            Stage.Asking -> { list.animateScrollToItem(1); announcer.announceForAccessibility("New question ready.") }
+            Stage.Asking -> { list.reveal(1, still); announcer.announceForAccessibility("New question ready.") }
             Stage.Complete -> announcer.announceForAccessibility("Course finished.")
             else -> {}
         }

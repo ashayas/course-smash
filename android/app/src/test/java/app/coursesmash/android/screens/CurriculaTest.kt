@@ -1,0 +1,270 @@
+package app.coursesmash.android.screens
+
+import androidx.compose.ui.state.ToggleableState
+import app.coursesmash.android.screens.CurriculaModel.Companion.ALL
+import app.coursesmash.android.screens.CurriculaModel.Companion.NEW
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class CurriculaTest {
+    private val worker = FakeWorker()
+    private lateinit var recall: RecallModel
+
+    private fun TestScope.model(): CurriculaModel {
+        recall = RecallModel(worker, backgroundScope)
+        return CurriculaModel(worker, backgroundScope, recall)
+    }
+
+    private fun TestScope.load(model: CurriculaModel): FakeWorker.Call {
+        backgroundScope.launch { model.open() }
+        runCurrent()
+        return worker.take("GET", "/api/curricula")
+    }
+
+    private fun assertBody(expected: String, call: FakeWorker.Call) = assertEquals(Json.parseToJsonElement(expected), Json.parseToJsonElement(call.body!!))
+
+    /** A named pick that was saved on the way to a recall the Worker then refused. */
+    private fun TestScope.refused(model: CurriculaModel) {
+        answer(load(model), curriculaJson())
+        model.toggle(NEW, listOf("a"))
+        model.change(NEW) { it.copy(name = "First") }
+        model.recallPicked()
+        runCurrent()
+        answer(worker.take("POST", "/api/curricula"), curriculaJson(curriculumJson("1", "First", "a"), saved = "1"), 201)
+        answer(worker.take("POST", "/api/recall/session"), """{"error":"No modules passed here yet.","next":{"id":"a","title":"A"}}""", 409)
+        assertEquals("a", model.failure?.next?.id)
+    }
+
+    @Test
+    fun `a new name alone sends no courses`() = runTest {
+        val model = model()
+        answer(load(model), curriculaJson(curriculumJson("1", "Old", "a", "b")))
+        model.change("1") { it.copy(name = "New") }
+        model.save("1") {}
+        runCurrent()
+        assertBody("""{"name":"New"}""", worker.take("PUT", "/api/curricula/1"))
+    }
+
+    @Test
+    fun `changed courses send the whole list and nothing else`() = runTest {
+        val model = model()
+        answer(load(model), curriculaJson(curriculumJson("1", "Old", "a", "b")))
+        model.toggle("1", listOf("c"))
+        model.save("1") {}
+        runCurrent()
+        assertBody("""{"course_ids":["a","b","c"]}""", worker.take("PUT", "/api/curricula/1"))
+    }
+
+    @Test
+    fun `a try after a lost save sends the same fields again, even put back`() = runTest {
+        val model = model()
+        answer(load(model), curriculaJson(curriculumJson("1", "Old", "a")))
+        model.change("1") { it.copy(name = "New") }
+        model.save("1") {}
+        runCurrent()
+        loseConnection(worker.take("PUT", "/api/curricula/1"))
+        model.change("1") { it.copy(name = "Old") }
+        // The change had been saved after all, and reading the list again must not undo the learner's.
+        answer(load(model), curriculaJson(curriculumJson("1", "New", "a")))
+        answer(load(model), curriculaJson(curriculumJson("1", "Old", "a")))
+        assertEquals("Old", model.draft("1").now.name)
+        model.save("1") {}
+        runCurrent()
+        val again = worker.take("PUT", "/api/curricula/1")
+        assertBody("""{"name":"Old"}""", again)
+        // Once a save is answered, only changes are sent again.
+        answer(again, curriculaJson(curriculumJson("1", "Old", "a"), saved = "1"))
+        model.toggle("1", listOf("b"))
+        model.save("1") {}
+        runCurrent()
+        assertBody("""{"course_ids":["a","b"]}""", worker.take("PUT", "/api/curricula/1"))
+    }
+
+    @Test
+    fun `a try after a lost change to all courses sends the same courses again`() = runTest {
+        val model = model()
+        answer(load(model), curriculaJson())
+        model.toggle(ALL, listOf("a"))
+        model.save(ALL) {}
+        runCurrent()
+        val lost = worker.take("PUT", "/api/settings")
+        assertBody("""{"recall_courses":{"a":false}}""", lost)
+        loseConnection(lost)
+        model.toggle(ALL, listOf("a"))
+        model.save(ALL) {}
+        runCurrent()
+        assertBody("""{"recall_courses":{"a":true}}""", worker.take("PUT", "/api/settings"))
+    }
+
+    @Test
+    fun `saving with nothing changed sends nothing and still finishes`() = runTest {
+        val model = model()
+        val list = curriculaJson(curriculumJson("1", "Old", "a"))
+        answer(load(model), list)
+        var saved = false
+        model.save("1") { saved = true }
+        runCurrent()
+        val sent = worker.take("PUT", "/api/curricula/1")
+        assertBody("{}", sent)
+        answer(sent, list)
+        assertTrue(saved)
+        assertFalse(model.saving)
+    }
+
+    @Test
+    fun `a new curriculum sends everything`() = runTest {
+        val model = model()
+        answer(load(model), curriculaJson())
+        model.toggle(NEW, listOf("a"))
+        model.change(NEW) { it.copy(daily = true) }
+        model.save(NEW) {}
+        runCurrent()
+        assertBody("""{"name":"","course_ids":["a"],"daily":true}""", worker.take("POST", "/api/curricula"))
+    }
+
+    @Test
+    fun `trying again on the same screen changes the curriculum already saved`() = runTest {
+        val model = model()
+        refused(model)
+        model.change(NEW) { it.copy(name = "Second") }
+        model.save(NEW) {}
+        runCurrent()
+        assertBody("""{"name":"Second"}""", worker.take("PUT", "/api/curricula/1"))
+    }
+
+    @Test
+    fun `after leaving, the picker starts a new curriculum`() = runTest {
+        val model = model()
+        refused(model)
+        model.leavePicker()
+        answer(load(model), curriculaJson(curriculumJson("1", "First", "a")))
+        assertEquals(CurriculaModel.Choice(), model.draft(NEW).now)
+        model.toggle(NEW, listOf("b"))
+        model.change(NEW) { it.copy(name = "Second") }
+        model.save(NEW) {}
+        runCurrent()
+        assertBody("""{"name":"Second","course_ids":["b"]}""", worker.take("POST", "/api/curricula"))
+    }
+
+    @Test
+    fun `an unsaved change made after a save becomes a new pick on leaving`() = runTest {
+        val model = model()
+        refused(model)
+        model.toggle(NEW, listOf("b"))
+        model.leavePicker()
+        assertEquals(setOf("a", "b"), model.draft(NEW).now.picked)
+        assertNull(model.draft(NEW).id)
+    }
+
+    @Test
+    fun `leaving while Recall now is saving starts no session and keeps no id`() = runTest {
+        val model = model()
+        answer(load(model), curriculaJson())
+        model.toggle(NEW, listOf("a"))
+        model.change(NEW) { it.copy(name = "First") }
+        model.recallPicked()
+        runCurrent()
+        val slow = worker.take("POST", "/api/curricula")
+        recall.abandonStart()
+        model.leavePicker()
+        answer(slow, curriculaJson(curriculumJson("1", "First", "a"), saved = "1"), 201)
+        assertTrue(worker.waiting.none { it.path == "/api/recall/session" })
+        assertEquals(CurriculaModel.Draft(), model.draft(NEW))
+        assertFalse(model.saving)
+    }
+
+    @Test
+    fun `an unsaved pick outlives leaving and a reload`() = runTest {
+        val model = model()
+        answer(load(model), curriculaJson())
+        model.toggle(NEW, listOf("a", "c"))
+        model.change(NEW) { it.copy(name = "Mine") }
+        model.leavePicker()
+        answer(load(model), curriculaJson())
+        assertEquals(CurriculaModel.Choice(setOf("a", "c"), "Mine"), model.draft(NEW).now)
+    }
+
+    @Test
+    fun `a save whose answer was lost isn't made twice`() = runTest {
+        val model = model()
+        answer(load(model), curriculaJson())
+        model.toggle(NEW, listOf("a"))
+        model.save(NEW) {}
+        runCurrent()
+        loseConnection(worker.take("POST", "/api/curricula"))
+        model.save(NEW) {}
+        runCurrent()
+        answer(worker.take("GET", "/api/curricula"), curriculaJson(curriculumJson("1", "", "a")))
+        assertBody("{}", worker.take("PUT", "/api/curricula/1"))
+    }
+
+    @Test
+    fun `a list read before a save doesn't replace what the save brought`() = runTest {
+        val model = model()
+        answer(load(model), curriculaJson())
+        model.toggle(NEW, listOf("a"))
+        model.save(NEW) {}
+        runCurrent()
+        val slow = load(model)
+        answer(worker.take("POST", "/api/curricula"), curriculaJson(curriculumJson("1", "", "a"), saved = "1"), 201)
+        answer(slow, curriculaJson())
+        assertEquals(listOf("1"), model.data?.curricula?.map { it.id })
+    }
+
+    @Test
+    fun `an abandoned save doesn't reach the next account`() = runTest {
+        val model = model()
+        answer(load(model), curriculaJson())
+        model.toggle(NEW, listOf("a"))
+        model.change(NEW) { it.copy(name = "Theirs") }
+        model.recallPicked()
+        runCurrent()
+        val slow = worker.take("POST", "/api/curricula")
+        recall.abandonStart()
+        recall.reset()
+        model.reset()
+        answer(slow, curriculaJson(curriculumJson("1", "Theirs", "a"), saved = "1"), 201)
+        assertNull(model.data)
+    }
+
+    @Test
+    fun `a failed refresh keeps the list and says so`() = runTest {
+        val model = model()
+        answer(load(model), curriculaJson(curriculumJson("1", "Old", "a")))
+        loseConnection(load(model))
+        assertNotNull(model.loadError)
+        assertEquals(1, model.data?.curricula?.size)
+        answer(load(model), curriculaJson())
+        assertNull(model.loadError)
+    }
+
+    @Test
+    fun `a topic with some of its courses picked is mixed`() {
+        val topic = listOf("a", "b")
+        assertEquals(ToggleableState.Off, tickOf(topic, setOf("c")))
+        assertEquals(ToggleableState.Indeterminate, tickOf(topic, setOf("a", "c")))
+        assertEquals(ToggleableState.On, tickOf(topic, setOf("a", "b")))
+    }
+
+    @Test
+    fun `a mixed topic ticks in full, then unticks in full`() = runTest {
+        val model = model()
+        answer(load(model), curriculaJson())
+        model.toggle(NEW, listOf("a"))
+        model.toggle(NEW, listOf("a", "b"))
+        assertEquals(setOf("a", "b"), model.draft(NEW).now.picked)
+        model.toggle(NEW, listOf("a", "b"))
+        assertTrue(model.draft(NEW).now.picked.isEmpty())
+    }
+}

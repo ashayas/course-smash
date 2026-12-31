@@ -761,7 +761,8 @@ class WalkthroughTest {
             waitFor("curricula-title", 20)
         }
 
-        // A topic's box ticks all its courses. With one of several taken out again, it is mixed.
+        // A topic's box ticks all its courses, and taking one out again unticks it. The demo learner has one course per
+        // topic, so the mixed state can't come up here: CurriculaTest covers it.
         val firstGroup = rule.onAllNodesWithTag("pick-group").onFirst()
         scrollTo("pick-group")
         firstGroup.performClick()
@@ -769,9 +770,9 @@ class WalkthroughTest {
         scrollTo("pick-course")
         shot("curricula-topic-ticked")
         tap("pick-course")
-        assertTrue("One course fewer unticks the topic", !isOn("pick-group", first = true))
+        assertTrue("The topic is no longer ticked in full", !isOn("pick-group", first = true))
         Thread.sleep(500)
-        shot("curricula-topic-part")
+        shot("curricula-topic-unticked")
         tap("pick-course")
 
         // Only the Kubernetes course, with a name. The pick outlives a change of tab and the screen being made again.

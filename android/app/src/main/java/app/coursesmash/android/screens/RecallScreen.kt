@@ -36,12 +36,14 @@ import app.coursesmash.android.art.art
 import app.coursesmash.android.ui.CardColumn
 import app.coursesmash.android.ui.ErrorText
 import app.coursesmash.android.ui.LinkButton
+import app.coursesmash.android.ui.LocalStill
 import app.coursesmash.android.ui.Pill
 import app.coursesmash.android.ui.PillButton
 import app.coursesmash.android.ui.T
 import app.coursesmash.android.ui.Theme
 import app.coursesmash.android.ui.TypeStyle
 import app.coursesmash.android.ui.plain
+import app.coursesmash.android.ui.reveal
 
 /** A recall session, over the whole screen: one question at a time, its verdict, then the finished screen. */
 @Composable
@@ -67,9 +69,10 @@ private fun ColumnScope.RecallQuestionScreen(model: AppModel, set: Recall, quest
     val recall = model.recall
     val focus = LocalFocusManager.current
     val list = rememberLazyListState()
+    val still = LocalStill.current
     LaunchedEffect(question.id, verdict != null) {
         // A new question starts at its top. A verdict comes into view under it: whole when it fits, from its title when it is long.
-        if (verdict == null) list.scrollToItem(0) else list.animateScrollToItem(1)
+        if (verdict == null) list.scrollToItem(0) else list.reveal(1, still)
     }
 
     Row(

@@ -13,6 +13,7 @@ import app.coursesmash.android.messageOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -26,8 +27,23 @@ class CurriculaModel(private val api: ApiClient, private val scope: CoroutineSco
     /** What a picker holds: the courses ticked, the name, and "Use for daily recall". */
     data class Choice(val picked: Set<String> = emptySet(), val name: String = "", val daily: Boolean = false)
 
-    /** `base` is what the Worker has, so only what differs from it is a change. `id` is the curriculum saved to, once there is one. */
-    data class Draft(val now: Choice = Choice(), val base: Choice = Choice(), val id: String? = null, val unsure: Unsure? = null)
+    /**
+     * `base` is what the Worker has, so only what differs from it is a change. `id` is the curriculum saved to, once
+     * there is one. `left` is set when the learner went elsewhere with `unsure` still open. `sent` and `switched` are
+     * the fields, and for "All your courses" the course ids, in a change that hasn't been answered: the Worker may
+     * have it or not, so the next try sends them again even if they match `base`.
+     */
+    data class Draft(
+        val now: Choice = Choice(),
+        val base: Choice = Choice(),
+        val id: String? = null,
+        val unsure: Unsure? = null,
+        val left: Boolean = false,
+        val sent: Set<Field> = emptySet(),
+        val switched: Set<String> = emptySet(),
+    )
+
+    enum class Field { Name, Courses, Daily }
 
     /** A new curriculum that was sent with no clear answer back: it may have been made. `before` is the ids known until then. */
     data class Unsure(val sent: Choice, val before: Set<String>)
@@ -50,8 +66,11 @@ class CurriculaModel(private val api: ApiClient, private val scope: CoroutineSco
     private val drafts = mutableStateMapOf<String, Draft>()
     private var job: Job? = null
 
-    /** Goes up with every change and every reload, so a slower reload never overwrites something newer. */
+    /** Goes up with every reload and with everything the Worker sends, so a slower reload never overwrites something newer. */
     private var changes = 0
+
+    /** Goes up when the learner leaves the new picker's screen. */
+    private var visits = 0
 
     /** What the picker shows: the choice being made, or what is saved when nothing has been touched. */
     fun draft(key: String): Draft {
@@ -63,24 +82,43 @@ class CurriculaModel(private val api: ApiClient, private val scope: CoroutineSco
     /** The curriculum a picker edits, or null for a new one or one that is gone. */
     fun curriculum(key: String): Curriculum? = if (key == ALL) data?.all else data?.curricula?.find { it.id == key }
 
-    /** For a screen that has just opened: an error from before is over, and so is a new pick that has been saved since. */
+    /** For a screen that has just opened: an error from before is over. */
     suspend fun open() {
         failure = null
-        drafts[NEW]?.let { if (it.id != null && it.now == it.base) drafts.remove(NEW) }
         load()
     }
 
+    /** Reads the list again. When that fails, `loadError` says so and the list stays as it was. */
     suspend fun load() {
         val mine = ++changes
+        loadError = null
         try {
             val fresh = api.curricula()
             if (mine != changes) return
             take(fresh)
-            loadError = null
+            // The learner left before it was clear whether this pick had been saved. It had, so it is no longer a pick.
+            drafts[NEW]?.let { if (it.left && it.id != null) drafts.remove(NEW) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            if (mine == changes && data == null) loadError = messageOf(failure)
+            if (mine == changes) loadError = messageOf(failure)
+        }
+    }
+
+    /**
+     * The learner has left the new picker's screen. What it saved stays saved, and coming back starts a new curriculum
+     * instead of changing that one. A pick that isn't saved is kept.
+     */
+    fun leavePicker() {
+        visits += 1
+        release()
+    }
+
+    private fun release() {
+        val draft = drafts[NEW] ?: return
+        when {
+            draft.id != null -> if (draft.now == draft.base) drafts.remove(NEW) else drafts[NEW] = Draft(draft.now)
+            draft.unsure != null -> drafts[NEW] = draft.copy(left = true)
         }
     }
 
@@ -103,23 +141,25 @@ class CurriculaModel(private val api: ApiClient, private val scope: CoroutineSco
 
     /** Makes daily recall draw from this curriculum, or from all courses when `id` is null. */
     fun choose(id: String?) = run(LIST) {
-        api.chooseSource(id)
-        val fresh = api.curricula()
-        take(fresh)
-        notice = "Daily recall draws from ${fresh.source.label}."
+        val label = api.chooseSource(id).recallSource?.label
+        if (label != null) notice = "Daily recall draws from $label."
+        load()
     }
 
     fun save(key: String, saved: () -> Unit) = run(key) {
         if (key == ALL) {
-            val picked = draft(key).now.picked
+            val draft = draft(key)
             val courses = data?.groups.orEmpty().flatMap { it.courses }
-            api.saveSettings(recallCourses = courses.filter { it.included != (it.id in picked) }.associate { it.id to (it.id in picked) })
+            val change = courses.filter { it.included != (it.id in draft.now.picked) || it.id in draft.switched }.associate { it.id to (it.id in draft.now.picked) }
+            drafts[key] = draft.copy(switched = change.keys)
+            api.saveSettings(recallCourses = change)
         } else {
             store(key)
         }
         drafts.remove(key)
         notice = "Saved."
         saved()
+        if (key == ALL) load() // the settings don't come back with the list
     }
 
     fun delete(id: String, deleted: () -> Unit) = run(id) {
@@ -154,11 +194,11 @@ class CurriculaModel(private val api: ApiClient, private val scope: CoroutineSco
             prepare = {
                 if (keep) {
                     saving = true
-                    changes += 1
                     try {
                         id = store(NEW)
+                        recall.refreshSoon() // it may be what daily recall draws from now, even if no session opens
                     } finally {
-                        saving = false
+                        if (currentCoroutineContext().isActive) saving = false
                     }
                 }
             },
@@ -180,40 +220,75 @@ class CurriculaModel(private val api: ApiClient, private val scope: CoroutineSco
 
     /**
      * Saves a picker's choice and returns the curriculum's id. The draft remembers that id, so trying again after an
-     * error changes the same curriculum instead of adding another.
+     * error changes the same curriculum instead of adding another, until the learner leaves the screen.
      */
     private suspend fun store(key: String): String {
-        var draft = draft(key)
-        // An earlier try may have been saved with its answer lost on the way, so look for it before adding one.
-        draft.unsure?.let { lost ->
-            val made = api.curricula().curricula.find { it.id !in lost.before && choiceOf(it).sameCourses(lost.sent) }
-            draft = draft.copy(unsure = null, id = made?.id, base = made?.let(::choiceOf) ?: draft.base)
-            drafts[key] = draft
+        val visit = visits
+        try {
+            // An earlier try may have been saved with its answer lost on the way, so look for it before adding one.
+            if (draft(key).unsure != null) {
+                take(api.curricula())
+                drafts[key]?.let { drafts[key] = it.copy(unsure = null) }
+            }
+            val draft = draft(key)
+            val now = draft.now
+            val id = draft.id
+            // A change sends only what changed, so it can't undo something changed on another device.
+            val send = buildSet {
+                if (id == null || now.name != draft.base.name) add(Field.Name)
+                if (id == null || now.picked != draft.base.picked) add(Field.Courses)
+                if (now.daily != draft.base.daily) add(Field.Daily)
+            } + draft.sent
+            if (id != null) drafts[key] = draft.copy(sent = send)
+            val known = data?.curricula.orEmpty().mapNotNull { it.id }.toSet()
+            val saved = try {
+                api.saveCurriculum(
+                    id,
+                    name = now.name.takeIf { Field.Name in send },
+                    courseIds = now.picked.takeIf { Field.Courses in send },
+                    daily = now.daily.takeIf { Field.Daily in send },
+                )
+            } catch (failure: ApiException) {
+                // Only a 4xx says for certain that nothing was saved.
+                if (id == null && failure.status !in 400..499) drafts[key] = this.draft(key).copy(unsure = Unsure(now, known))
+                throw failure
+            }
+            val made = saved.id ?: id ?: throw ApiException(ApiException.GENERIC)
+            val stored = saved.curricula.find { it.id == made }?.let(::choiceOf) ?: now
+            drafts[key] = Draft(stored, stored, made)
+            take(saved)
+            return made
+        } finally {
+            if (key == NEW && visit != visits) release()
         }
-        val (now, base, id) = draft
-        val known = data?.curricula.orEmpty().mapNotNull { it.id }.toSet()
-        val saved = try {
-            api.saveCurriculum(id, now.name, now.picked, now.daily.takeIf { it != base.daily })
-        } catch (failure: ApiException) {
-            // Only a 4xx says for certain that nothing was saved.
-            if (id == null && failure.status !in 400..499) drafts[key] = draft.copy(unsure = Unsure(now, known))
-            throw failure
+    }
+
+    /**
+     * Whether an unsure save was made after all. Then the draft carries on with that curriculum, unless the learner has
+     * been away since and changed the pick, which makes it a new one.
+     */
+    private fun resolve(draft: Draft, fresh: Curricula): Draft {
+        val unsure = draft.unsure ?: return draft
+        val made = fresh.curricula.find { it.id !in unsure.before && choiceOf(it).sameAs(unsure.sent) } ?: return draft
+        val stored = choiceOf(made)
+        return when {
+            draft.now == unsure.sent -> draft.copy(now = stored, base = stored, id = made.id, unsure = null)
+            draft.left -> Draft(draft.now)
+            else -> draft.copy(base = stored, id = made.id, unsure = null)
         }
-        val made = saved.id ?: id ?: throw ApiException(ApiException.GENERIC)
-        val stored = saved.curricula.find { it.id == made }?.let(::choiceOf) ?: now
-        drafts[key] = Draft(stored, stored, made)
-        take(saved)
-        return made
     }
 
     /** New data from the Worker. Every draft keeps the learner's changes and takes in what changed elsewhere. */
     private fun take(fresh: Curricula) {
+        changes += 1
         data = fresh
+        loadError = null
         val known = fresh.groups.flatMap { it.courses }.map { it.id }.toSet()
-        for ((key, draft) in drafts.toMap()) {
+        for ((key, held) in drafts.toMap()) {
+            val draft = resolve(held, fresh)
             val saved = (if (key == ALL) fresh.all else fresh.curricula.find { it.id == draft.id && draft.id != null })?.let(::choiceOf)
             when {
-                saved != null -> drafts[key] = draft.copy(now = draft.now.follow(draft.base, saved).within(known), base = saved)
+                saved != null -> drafts[key] = draft.copy(now = draft.follow(saved).within(known), base = saved)
                 // Never saved, or saved and deleted since: either way it is a new one.
                 key == NEW -> drafts[key] = draft.copy(now = draft.now.within(known), base = Choice(), id = null)
                 else -> drafts.remove(key)
@@ -223,17 +298,22 @@ class CurriculaModel(private val api: ApiClient, private val scope: CoroutineSco
 
     private fun choiceOf(c: Curriculum) = Choice(c.courseIds.toSet(), c.name.orEmpty(), c.daily)
 
-    private fun Choice.follow(base: Choice, fresh: Choice) = Choice(
-        picked = picked + (fresh.picked - base.picked) - (base.picked - fresh.picked),
-        name = if (name == base.name) fresh.name else name,
-        daily = if (daily == base.daily) fresh.daily else daily,
-    )
+    /** The draft's choice with what changed on the Worker since. What was sent and not answered stays as the learner has it. */
+    private fun Draft.follow(fresh: Choice): Choice {
+        val added = fresh.picked - base.picked - switched
+        val removed = base.picked - fresh.picked - switched
+        return Choice(
+            picked = if (Field.Courses in sent) now.picked else now.picked + added - removed,
+            name = if (Field.Name !in sent && now.name == base.name) fresh.name else now.name,
+            daily = if (Field.Daily !in sent && now.daily == base.daily) fresh.daily else now.daily,
+        )
+    }
 
     /** Without courses that have been deleted. */
     private fun Choice.within(known: Set<String>) = copy(picked = picked intersect known)
 
     /** The Worker trims a name and closes up its spaces. */
-    private fun Choice.sameCourses(sent: Choice) = picked == sent.picked && name == sent.name.trim().replace(Regex("\\s+"), " ")
+    private fun Choice.sameAs(sent: Choice) = picked == sent.picked && name == sent.name.trim().replace(Regex("\\s+"), " ")
 
     private fun fail(place: String, error: Throwable) {
         failure = Failure(place, messageOf(error), (error as? ApiException)?.next)
@@ -244,12 +324,10 @@ class CurriculaModel(private val api: ApiClient, private val scope: CoroutineSco
         if (saving) return
         saving = true
         failure = null
-        changes += 1
         job = scope.launch {
             try {
                 work()
-                saving = false
-                recall.refresh()
+                recall.refreshSoon()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
