@@ -60,6 +60,7 @@ test("the recall tools are listed beside the ones that were there", async () => 
 test("a day's set, start to finish, with no key shown before an answer", async () => {
   const env = makeEnv();
   await usualLearner(env, Date.now() - 10 * DAY);
+  await env.DB.prepare("UPDATE questions SET why = 'You were shaky on gamma, so here it is from another angle.'").run();
   const { call } = await connect(env);
   let view = await call("get_daily_recall");
   assert.equal(view.recall.status, "ready");
@@ -73,6 +74,7 @@ test("a day's set, start to finish, with no key shown before an answer", async (
     // The only right-answer fields are in `result`, for the question just answered.
     assert.ok(!keys({ recall: view.recall, streak: view.streak }).some((k) => /correct_(index|option)|reference|source_url/.test(k)));
     assert.ok(!JSON.stringify(view.recall).includes("Because"));
+    assert.ok(!JSON.stringify(question).includes("shaky on"));
     assert.ok(!("concept" in question) && !("detail" in question));
     assert.equal(question.kind, "mcq");
     assert.equal(question.number, answered + 1);
@@ -137,6 +139,20 @@ test("a course question answered in the course first is reported as already answ
   const late = await call("answer_recall_question", { question_id: row.id, response: "A" });
   assert.equal(late.result.already_answered, true);
   assert.equal(late.result.verdict, "incorrect");
+});
+
+test("of two answers sent together, the one that wasn't graded says so", async () => {
+  const env = makeEnv();
+  await wideCourse(env, 6);
+  const [a, b] = [await connect(env), await connect(env)];
+  const { question } = (await a.call("get_daily_recall")).recall;
+  const wrong = question.options.find((o: { text: string }) => o.text !== "right").letter;
+  const both = await Promise.all([
+    a.call("answer_recall_question", { question_id: question.question_id, response: right(question) }),
+    b.call("answer_recall_question", { question_id: question.question_id, response: wrong }),
+  ]);
+  assert.equal(both[0].result.verdict, both[1].result.verdict);
+  assert.equal(both.filter((r) => r.result.already_answered).length, 1);
 });
 
 test("a client that sends no zone can't put back one another device just changed", async () => {

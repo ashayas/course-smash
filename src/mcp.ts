@@ -31,7 +31,8 @@ const lettered = (options: string[]) => options.map((option, i) => ({ letter: le
 
 function recallForModel(recall: Recall) {
   const { status, lead, scope, session, course_id, total, answered, correct, marks, more_available, coming_back } = recall;
-  // The subtopic's name is left out until the answer, because it can give the answer away.
+  // The subtopic's name is left out until the answer, because it can give the answer away. A course question's
+  // `why` can name it too.
   // A skipped day has no question to ask until the skip is undone.
   const q = status === "skipped" ? null : recall.question;
   return {
@@ -40,7 +41,7 @@ function recallForModel(recall: Recall) {
     more_available,
     question: q && {
       question_id: q.id, number: q.number, kind: q.kind, prompt: q.prompt, options: q.options && lettered(q.options),
-      figure_svg: q.figure, figure_alt: q.figure_alt, why: q.why, new: q.new, last_seen_days: q.last_seen_days,
+      figure_svg: q.figure, figure_alt: q.figure_alt, why: q.new ? null : q.why, new: q.new, last_seen_days: q.last_seen_days,
       course: q.course && { id: q.course.id, title: q.course.title ?? q.course.prompt },
     },
     coming_back,
@@ -56,7 +57,7 @@ function settingsForModel({ daily_goal, short_answers, time_zone, goals, recall_
 
 /**
  * A multiple-choice answer as the index the grader takes: from its letter, or else the option's own text. Null if it
- * is neither. A bare number is always refused, even when it is an option's text, since it could mean a position.
+ * is neither. A bare whole number is always refused, even when it is an option's text, since it could mean a position.
  */
 function choiceIndex(options: string[], response: string) {
   const said = response.trim();
@@ -224,8 +225,8 @@ export function createMcpServer(env: Env, owner: string | null): McpServer {
           question_id, verdict: result.verdict, feedback: result.feedback, response: result.response,
           correct_option: options && result.correct_index !== null ? lettered(options)[result.correct_index] : null,
           reference: result.reference, source_url: result.source_url,
-          // The first answer stands, so a second one is not graded.
-          already_answered: answered,
+          // The first answer stands, so a second one is not graded, even when the two arrive together.
+          already_answered: answered || result.response !== (options ? options[index!] : response.trim()),
         },
         comes_back: schedule,
         ...stateForModel(state),
