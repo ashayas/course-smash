@@ -407,7 +407,7 @@ async function followSource(env: Env, learner: Learner, owner: string | null, no
 
 /* What the clients see */
 
-const OFF = "Every course is turned off for daily recall. Choose the courses it draws from in Settings.";
+const OFF = "Every course is turned off for daily recall. Choose the courses it draws from.";
 
 type CourseCard = Awaited<ReturnType<typeof listCourses>>[number];
 
