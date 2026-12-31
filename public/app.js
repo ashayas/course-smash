@@ -737,10 +737,11 @@ const thumb = (course, progress, large) => h("div", { class: `thumb${large ? " t
 
 function continueCard(data, token) {
   const next = data.continue;
-  if (!next) return null;
   const { recall, streak } = data;
   const more = recall.status === "done" && recall.more_available
     ? h("button", { class: "button button-ink", type: "button", onclick: (event) => moreRecall(data, token, event.currentTarget) }, "5 more recall") : null;
+  // Every course is complete, so there is only recall to carry on with.
+  if (!next) return more && h("section", { class: "card" }, h("h2", { class: "card-title" }, "Want more today?"), h("p", { class: "muted" }, "Your courses still have ideas to recall."), h("div", { class: "actions" }, more));
   let meter = null;
   if (recall.status === "empty") {
     const fill = h("div", { class: "meter-fill t-yellow" });
@@ -815,7 +816,7 @@ function drawToday(data, token, view = {}) {
           h("div", { class: "actions" }, h("a", { class: "button", href: "#/curricula" }, "Choose courses")))
         : recall.status === "empty" && (data.continue || data.unfinished) ? h("section", { class: "card" }, h("h2", { class: "card-title" }, data.unfinished ? "Recall in progress" : "Recall starts soon"), h("p", { class: "muted" }, recall.lead), carryOn()) : null,
       data.continue || data.unfinished ? null : h("section", { class: "card" },
-        h("h2", { class: "card-title" }, "Start your first course"),
+        h("h2", { class: "card-title" }, recall.status === "empty" ? "Start your first course" : "Start another course"),
         h("p", { class: "muted" }, "Say what you want to learn, or pick a ready-made course. Questions you get right come back here a few days later."),
         h("div", { class: "actions" }, h("a", { class: "button", href: "#/courses" }, "Plan a course"), h("a", { class: "button button-ink", href: "#/library" }, "Browse the library"))),
       data.picks.length ? h("div", { class: "grid" }, data.picks.map((c) => libraryCard(c))) : null);

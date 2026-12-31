@@ -524,3 +524,33 @@ test("a last question answered on the course screen finishes the day, even if th
   await removeCourse(env, null, "b", ZONE);
   assert.equal((await today(env, null, ZONE)).recall.status, "done");
 });
+
+test("an answer on the course screen just before the course is deleted still finishes the day", async () => {
+  const env = await three();
+  await today(env, null, ZONE);
+  await saveCurriculum(env, null, null, { course_ids: ["b"], daily: true }, ZONE);
+  const fresh = (await setRows(env)).find((r) => r.origin === "course")! as Row & { course_question_id: string };
+  for (const r of (await setRows(env)).filter((r) => r.status === "set" && r.id !== fresh.id)) await skipRecall(env, null, r.id, ZONE);
+  before(env, "DELETE FROM courses", () => answerQuestion(env, fresh.course_question_id, "0", null, ZONE));
+  await removeCourse(env, null, "b", ZONE);
+  assert.equal((await today(env, null, ZONE)).recall.status, "done");
+});
+
+test("saving a curriculum that isn't the source leaves an unfinished set at its size", async () => {
+  const env = await three();
+  await changeRecallSettings(env, null, { daily_goal: 5 }, ZONE);
+  await today(env, null, ZONE);
+  await saveCurriculum(env, null, null, { course_ids: ["b"], daily: true }, ZONE);
+  await changeRecallSettings(env, null, { daily_goal: 10 }, ZONE);
+  await saveCurriculum(env, null, null, { course_ids: ["c"] }, ZONE);
+  assert.equal((await today(env, null, ZONE)).recall.total, 5);
+});
+
+test("the words for a set cut short fit the source", async () => {
+  const env = await three();
+  const { recall } = await today(env, null, ZONE);
+  await answerRecall(env, null, recall.question!.id, "0", ZONE);
+  await changeRecallSettings(env, null, { recall_courses: { a: false, b: false, c: false } }, ZONE);
+  assert.doesNotMatch((await today(env, null, ZONE)).recall.lead, /Nothing more to ask/);
+  assert.match((await today(env, null, ZONE)).recall.lead, /Every course is turned off/);
+});
