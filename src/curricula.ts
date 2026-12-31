@@ -108,6 +108,9 @@ export async function updateCurriculum(env: Env, owner: string | null, id: strin
   const courseIds = change.course_ids === undefined ? null : await checkCourses(env, owner, change.course_ids);
   await env.DB.batch([
     env.DB.prepare("UPDATE curricula SET name = ?, updated_at = ? WHERE id = ?").bind(name, now, id),
+    // One that lost all its courses, and with them its place as the source, doesn't take that place back when courses
+    // are added to it again.
+    ...(courseIds ? [env.DB.prepare("UPDATE learners SET curriculum_id = NULL WHERE curriculum_id = ? AND NOT EXISTS (SELECT 1 FROM curriculum_courses WHERE curriculum_id = ?)").bind(id, id)] : []),
     ...(courseIds ? [env.DB.prepare("DELETE FROM curriculum_courses WHERE curriculum_id = ?").bind(id), memberInsert(env, id, owner, courseIds)] : []),
   ]);
 }
@@ -141,3 +144,7 @@ export function grouped<T extends { id: string }>(courses: T[], groups: Map<stri
   return [...byTitle].map(([title, list]) => ({ title, courses: list }))
     .sort((a, b) => Number(a.title === MADE) - Number(b.title === MADE) || a.title.localeCompare(b.title));
 }
+
+/** Go back to all courses, if daily recall draws from this curriculum. */
+export const leaveDailySource = (env: Env, owner: string | null, id: string) =>
+  env.DB.prepare("UPDATE learners SET curriculum_id = NULL WHERE owner = ? AND curriculum_id = ?").bind(ownerKey(owner), id).run();

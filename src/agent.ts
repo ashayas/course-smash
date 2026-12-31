@@ -1127,13 +1127,6 @@ export async function advanceWaiting(env: Env, limit = 2) {
 }
 
 export async function deleteCourse(env: Env, id: string, owner: string | null) {
-  // A recall session over several courses is stored under one of them. Move it to another first, so deleting this
-  // course takes only its own questions and answers with it.
-  await env.DB.prepare(
-    `UPDATE recall_sessions SET course_id = (SELECT c.id FROM json_each(recall_sessions.course_ids) j JOIN courses c ON c.id = j.value WHERE c.id != ? LIMIT 1)
-     WHERE course_id = ? AND course_ids IS NOT NULL AND EXISTS (SELECT 1 FROM courses WHERE id = ? AND owner IS ?)
-       AND EXISTS (SELECT 1 FROM json_each(recall_sessions.course_ids) j JOIN courses c ON c.id = j.value WHERE c.id != ?)`,
-  ).bind(id, id, id, owner, id).run();
   // D1 enforces foreign keys, so children go via ON DELETE CASCADE.
   const { meta } = await env.DB.prepare("DELETE FROM courses WHERE id = ? AND owner IS ?").bind(id, owner).run();
   if (meta.changes) await forgetBank(env, privateBankId(id));

@@ -115,8 +115,8 @@ async function handleApi(request: Request, env: Env, ctx: ExecutionContext, path
     }
   }
   if (path === "/api/recall/session" && method === "POST") {
-    // `curriculum_id` for a saved curriculum, or `course_ids` for courses just picked.
-    const body = (await request.json().catch(() => null)) as { curriculum_id?: unknown; course_ids?: unknown } | null;
+    // `curriculum_id` for a saved curriculum, `course_ids` for courses just picked, or `session` to carry on with one.
+    const body = (await request.json().catch(() => null)) as { curriculum_id?: unknown; course_ids?: unknown; session?: unknown } | null;
     try {
       return json(await startCurriculumRecall(env, owner, body ?? {}, zone));
     } catch (error) {

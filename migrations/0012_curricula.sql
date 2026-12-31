@@ -21,8 +21,8 @@ CREATE INDEX curriculum_courses_course ON curriculum_courses(course_id);
 -- What daily recall draws from: a curriculum, or NULL for the courses with in_recall on.
 ALTER TABLE learners ADD COLUMN curriculum_id TEXT REFERENCES curricula(id) ON DELETE SET NULL;
 
--- A session over several courses keeps the ids it was started with, as a sorted JSON list, and the name it was
--- shown under. NULL for a "Recall this course" session. course_id can't be NULL, so such a session names one of
--- its courses there, and deleting that course moves it to another (deleteCourse in src/agent.ts).
-ALTER TABLE recall_sessions ADD COLUMN course_ids TEXT;
+-- A session over several courses is one row per course, tied together by group_id, each holding its own course's
+-- questions. So deleting a course takes only that course's part, and a Worker that doesn't know about groups sees
+-- ordinary one-course sessions. `title` is the name the group was started under. Both are NULL otherwise.
+ALTER TABLE recall_sessions ADD COLUMN group_id TEXT;
 ALTER TABLE recall_sessions ADD COLUMN title TEXT;

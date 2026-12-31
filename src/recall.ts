@@ -13,7 +13,7 @@
 //   curriculum, or courses just picked), outside the day's set (recall_sessions). It is graded, scheduled and
 //   counted toward the day the same way.
 import { type Answer, type BankQuestion, AnswerError, SCORE, answerQuestion, catalogCards, concept, gradeShort, listCourses, placeOptions, privateBankId, shuffled } from "./agent";
-import { type CurriculumChange, type Source, allCourses, checkCourses, courseGroups, createCurriculum, dailySource, deleteCurriculum, findCurriculum, grouped, labelFor, loadCurricula, setDailySource, updateCurriculum } from "./curricula";
+import { type CurriculumChange, type Source, allCourses, checkCourses, courseGroups, createCurriculum, dailySource, deleteCurriculum, findCurriculum, grouped, labelFor, leaveDailySource, loadCurricula, setDailySource, updateCurriculum } from "./curricula";
 import { DAY_MS, type Learner, countDay, currentDay, getLearner, localDay, ownerKey, recordAnswer, saveSettings, setRecallSkipped, settingsView, streakView } from "./days";
 import { nearestCourses, storedCloseness } from "./embeddings";
 import { type Grade, first, intervalDays, retrievability, review } from "./fsrs";
@@ -37,8 +37,9 @@ type SetRow = {
   status: "ready" | "set" | "answered" | "skipped"; day: string; position: number; created_at: number;
   last_reviewed_at: number | null; session_id: string | null;
 };
-/** `course_ids` and `title` are null for a one-course session, and a sorted JSON list and a name for several courses. */
-type Session = { id: string; owner: string; course_id: string; day: string; created_at: number; course_ids: string | null; title: string | null };
+type SessionRow = { id: string; owner: string; course_id: string; day: string; created_at: number; group_id: string | null; title: string | null };
+/** A session over one course, or over several: then `several` is true and there is a part for each course. */
+type Session = { id: string; day: string; title: string | null; several: boolean; parts: { id: string; course_id: string }[] };
 type Attempt = {
   id: string; question_id: string; response: string; verdict: Answer["verdict"]; score: number; confidence: number | null;
   error_type: string | null; feedback: string; concept: string; due_in_days: number | null;
@@ -46,7 +47,8 @@ type Attempt = {
 type Draft = Omit<SetRow, "id" | "owner" | "status" | "day" | "position" | "created_at" | "last_reviewed_at" | "session_id">;
 /** What a set is drawn from. `fresh` adds new questions from courses in progress, which only the day's set has. */
 type Scope = { courses: string[]; fresh: boolean };
-const sessionCourses = (session: Session): string[] => (session.course_ids ? (JSON.parse(session.course_ids) as string[]) : [session.course_id]);
+const sessionCourses = (session: Session) => session.parts.map((p) => p.course_id).sort();
+const partIds = (session: Session) => JSON.stringify(session.parts.map((p) => p.id));
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 /** "tomorrow", "in 3 days", "in 3 weeks": the same words on every client. */
@@ -140,7 +142,7 @@ async function pick(env: Env, learner: Learner, owner: string | null, day: strin
     ).bind(owner, inScope).all<{ id: string; course_id: string; kind: "mcq" | "short"; prompt: string; options: string | null; concept: string; why: string | null; figure: string | null; figure_alt: string | null; bank_id: string | null }>(),
     env.DB.prepare(
       `SELECT q.bank_id FROM questions q JOIN courses c ON c.id = q.course_id WHERE c.owner IS ? AND q.bank_id IS NOT NULL
-       UNION SELECT bank_id FROM recall_questions WHERE owner = ? AND bank_id IS NOT NULL`,
+       UNION SELECT bank_id FROM recall_questions WHERE owner = ? AND bank_id IS NOT NULL AND status != 'ready'`,
     ).bind(owner, learner.owner).all<{ bank_id: string }>(),
   ]);
   const items = allItems.filter((i) => !takenItems.has(i.id));
@@ -259,25 +261,30 @@ async function pick(env: Env, learner: Learner, owner: string | null, day: strin
 }
 
 const SET_ROW = "SELECT r.*, i.last_reviewed_at FROM recall_questions r LEFT JOIN recall_items i ON i.id = r.item_id";
+// 'ready' marks a question set aside when its course left the source. It isn't in the set, but can come back to it.
 const loadSet = async (env: Env, key: string, day: string) =>
-  (await env.DB.prepare(`${SET_ROW} WHERE r.owner = ? AND r.day = ? AND r.session_id IS NULL ORDER BY r.position`).bind(key, day).all<SetRow>()).results;
+  (await env.DB.prepare(`${SET_ROW} WHERE r.owner = ? AND r.day = ? AND r.session_id IS NULL AND r.status != 'ready' ORDER BY r.position`).bind(key, day).all<SetRow>()).results;
 const loadSession = async (env: Env, session: Session) =>
-  (await env.DB.prepare(`${SET_ROW} WHERE r.session_id = ? ORDER BY r.position`).bind(session.id).all<SetRow>()).results;
+  (await env.DB.prepare(`${SET_ROW} WHERE r.session_id IN (SELECT value FROM json_each(?)) AND r.status != 'ready' ORDER BY r.position`).bind(partIds(session)).all<SetRow>()).results;
+
+/** The next free position in the day's set, counting the questions set aside. */
+const nextPosition = async (env: Env, key: string, day: string) =>
+  (await env.DB.prepare("SELECT COALESCE(MAX(position) + 1, 0) AS n FROM recall_questions WHERE owner = ? AND day = ? AND session_id IS NULL").bind(key, day).first<{ n: number }>())!.n;
 
 /**
  * Add questions to the day's set, or to a course session. If another request added the same positions first,
  * this one's batch fails and theirs stands.
  */
-const insertDrafts = (env: Env, key: string, day: string, start: number, drafts: Draft[], now: number, sessionId: string | null) =>
+const insertDrafts = (env: Env, key: string, day: string, start: number, drafts: Draft[], now: number, session: Session | null) =>
   drafts.map((d, i) => env.DB.prepare(
     `INSERT INTO recall_questions (id, owner, course_id, item_id, course_question_id, bank_id, origin, kind, prompt, options, correct_index, reference, concept, why, figure, figure_alt, source_url, status, day, position, created_at, session_id)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'set', ?, ?, ?, ?)`,
-  ).bind(crypto.randomUUID(), key, d.course_id, d.item_id, d.course_question_id, d.bank_id, d.origin, d.kind, d.prompt, d.options, d.correct_index, d.reference, d.concept, d.why, d.figure, d.figure_alt, d.source_url, day, start + i, now, sessionId));
+  ).bind(crypto.randomUUID(), key, d.course_id, d.item_id, d.course_question_id, d.bank_id, d.origin, d.kind, d.prompt, d.options, d.correct_index, d.reference, d.concept, d.why, d.figure, d.figure_alt, d.source_url, day, start + i, now, session?.parts.find((p) => p.course_id === d.course_id)?.id ?? null));
 
-async function addToSet(env: Env, key: string, day: string, start: number, drafts: Draft[], now: number, sessionId: string | null = null) {
+async function addToSet(env: Env, key: string, day: string, start: number, drafts: Draft[], now: number, session: Session | null = null) {
   if (!drafts.length) return;
   try {
-    await env.DB.batch(insertDrafts(env, key, day, start, drafts, now, sessionId));
+    await env.DB.batch(insertDrafts(env, key, day, start, drafts, now, session));
   } catch (error) {
     console.log(JSON.stringify({ message: "another request was adding to recall at the same time", error: String(error) }));
   }
@@ -288,9 +295,16 @@ async function daySet(env: Env, learner: Learner, owner: string | null, day: str
   let rows = await loadSet(env, learner.owner, day);
   if (!rows.length) {
     await seedItems(env, owner, learner.owner, now);
-    await addToSet(env, learner.owner, day, 0, await pick(env, learner, owner, day, now, learner.daily_goal, [], { courses: source.course_ids, fresh: true }), now);
+    const drafts = await pick(env, learner, owner, day, now, learner.daily_goal, [], { courses: source.course_ids, fresh: true });
+    await addToSet(env, learner.owner, day, await nextPosition(env, learner.owner, day), drafts, now);
+    await followSource(env, learner, owner, now, source);
     rows = await loadSet(env, learner.owner, day);
   }
+  return closeAnswered(env, learner, day, rows);
+}
+
+/** Close the set's course questions that were answered on the course screen. */
+async function closeAnswered(env: Env, learner: Learner, day: string, rows: SetRow[]) {
   const open = rows.filter((r) => r.origin === "course" && r.status === "set");
   if (open.length) {
     const { results } = await env.DB.prepare(`SELECT question_id FROM answers WHERE question_id IN (${open.map(() => "?").join(", ")})`)
@@ -307,25 +321,50 @@ async function daySet(env: Env, learner: Learner, owner: string | null, day: str
 }
 
 /**
- * Bring today's set in line after the daily source changed: unanswered questions from courses outside it go, and
- * if the learner was part-way through, the set is filled up again from the new source. A finished set stays finished.
+ * Bring today's set in line with the daily source. Unanswered questions from courses outside it are set aside, not
+ * deleted, so an answer being graded is still stored and changing back brings them back. A learner part-way through
+ * gets the set filled up from the new source. A finished set stays finished.
  */
 async function resetDay(env: Env, learner: Learner, owner: string | null, now: number) {
   const day = await currentDay(env, learner, now);
-  const before = await loadSet(env, learner.owner, day);
-  if (!before.some((r) => r.status === "set")) return;
-  const { course_ids } = await dailySource(env, owner);
-  await env.DB.prepare("DELETE FROM recall_questions WHERE owner = ? AND day = ? AND session_id IS NULL AND status = 'set' AND course_id NOT IN (SELECT value FROM json_each(?))")
-    .bind(learner.owner, day, JSON.stringify(course_ids)).run();
-  const rows = await loadSet(env, learner.owner, day);
-  if (!rows.length) return; // Built from scratch on the next read.
-  const room = learner.daily_goal - rows.length;
-  if (room > 0 && rows.length < before.length) {
-    const start = Math.max(...rows.map((r) => r.position)) + 1;
-    await seedItems(env, owner, learner.owner, now);
-    await addToSet(env, learner.owner, day, start, await pick(env, learner, owner, day, now, room, rows, { courses: course_ids, fresh: true }), now);
+  const key = learner.owner;
+  const source = await dailySource(env, owner);
+  const scope = JSON.stringify(source.course_ids);
+  const before = await closeAnswered(env, learner, day, await loadSet(env, key, day));
+  const today = "owner = ? AND day = ? AND session_id IS NULL";
+  const { results: aside } = await env.DB.prepare(`SELECT id FROM recall_questions WHERE ${today} AND status = 'ready'`).bind(key, day).all<{ id: string }>();
+  if (!aside.length && !before.some((r) => r.status === "set")) return;
+
+  const { meta } = await env.DB.prepare(`UPDATE recall_questions SET status = 'ready' WHERE ${today} AND status = 'set' AND course_id NOT IN (SELECT value FROM json_each(?))`)
+    .bind(key, day, scope).run();
+  if (!meta.changes && !aside.length) return;
+  const goal = Math.max(learner.daily_goal, before.length);
+  // What was set aside comes back first, unless its idea has been asked again since.
+  const { results: back } = await env.DB.prepare(
+    `SELECT id FROM recall_questions r WHERE ${today} AND status = 'ready' AND course_id IN (SELECT value FROM json_each(?))
+     AND NOT EXISTS (SELECT 1 FROM recall_questions o WHERE o.owner = r.owner AND o.day = r.day AND o.id != r.id AND o.item_id = r.item_id AND o.status IN ('set', 'answered'))
+     AND NOT EXISTS (SELECT 1 FROM recall_questions o WHERE o.owner = r.owner AND o.day = r.day AND o.id != r.id AND o.course_question_id = r.course_question_id AND o.status IN ('set', 'answered'))
+     ORDER BY position LIMIT ?`,
+  ).bind(key, day, scope, Math.max(0, goal - (await loadSet(env, key, day)).length)).all<{ id: string }>();
+  for (const { id } of back) {
+    // One at a time, since the same idea can have been set aside twice. OR IGNORE leaves the second where it is.
+    await env.DB.prepare("UPDATE OR IGNORE recall_questions SET status = 'set' WHERE id = ? AND status = 'ready'").bind(id).run();
   }
-  await countDay(env, learner, day);
+  const rows = await loadSet(env, key, day);
+  if (rows.length < goal) {
+    await seedItems(env, owner, key, now);
+    const drafts = await pick(env, learner, owner, day, now, goal - rows.length, rows, { courses: source.course_ids, fresh: true });
+    await addToSet(env, key, day, await nextPosition(env, key, day), drafts, now);
+  }
+  await followSource(env, learner, owner, now, source);
+}
+
+/**
+ * Call after adding to the day's set. If the source changed while the questions were being chosen, the change may have
+ * been applied before they were stored, so it is applied again.
+ */
+async function followSource(env: Env, learner: Learner, owner: string | null, now: number, used: Source): Promise<void> {
+  if (String((await dailySource(env, owner)).course_ids) !== String(used.course_ids)) await resetDay(env, learner, owner, now);
 }
 
 /* What the clients see */
@@ -336,13 +375,13 @@ type CourseCard = Awaited<ReturnType<typeof listCourses>>[number];
  * The recall part of Today, or of a course session when `session` is given. The same shape either way, so every
  * client draws both with the same screens. Never includes an answer key.
  */
-async function recallView(env: Env, learner: Learner, rows: SetRow[], courses: CourseCard[], skipped: boolean, now: number, source: Source, session: Session | null = null, inSession = false) {
+async function recallView(env: Env, learner: Learner, rows: SetRow[], courses: CourseCard[], skipped: boolean, now: number, source: Source, session: Session | null = null, inSession = false, aside = false) {
   const day = session?.day ?? rows[0]?.day;
   const courseIds = rows.filter((r) => r.course_question_id).map((r) => r.course_question_id!);
   const [attempts, courseAnswers, unused] = await Promise.all([
     day
-      ? env.DB.prepare("SELECT t.question_id, t.verdict, t.concept, t.due_in_days FROM recall_attempts t JOIN recall_questions r ON r.id = t.question_id WHERE r.owner = ? AND r.day = ? AND r.session_id IS ?")
-        .bind(learner.owner, day, session?.id ?? null).all<{ question_id: string; verdict: Answer["verdict"]; concept: string; due_in_days: number | null }>().then((r) => r.results)
+      ? env.DB.prepare("SELECT t.question_id, t.verdict, t.concept, t.due_in_days FROM recall_attempts t JOIN recall_questions r ON r.id = t.question_id WHERE r.owner = ? AND r.day = ? AND (CASE WHEN ? IS NULL THEN r.session_id IS NULL ELSE r.session_id IN (SELECT value FROM json_each(?)) END)")
+        .bind(learner.owner, day, session && partIds(session), session && partIds(session)).all<{ question_id: string; verdict: Answer["verdict"]; concept: string; due_in_days: number | null }>().then((r) => r.results)
       : [],
     courseIds.length
       ? env.DB.prepare(`SELECT question_id, verdict FROM answers WHERE question_id IN (${courseIds.map(() => "?").join(", ")})`)
@@ -352,12 +391,12 @@ async function recallView(env: Env, learner: Learner, rows: SetRow[], courses: C
     session
       ? env.DB.prepare(
         `SELECT COUNT(*) AS n FROM recall_items i WHERE i.owner = ? AND i.course_id IN (SELECT value FROM json_each(?))
-         AND NOT EXISTS (SELECT 1 FROM recall_questions r WHERE r.item_id = i.id AND (r.session_id = ? OR (r.day = ? AND r.status = 'set')))`,
-      ).bind(learner.owner, JSON.stringify(source.course_ids), session.id, session.day).first<{ n: number }>()
+         AND NOT EXISTS (SELECT 1 FROM recall_questions r WHERE r.item_id = i.id AND ((r.session_id IN (SELECT value FROM json_each(?)) AND r.status != 'ready') OR (r.day = ? AND r.status = 'set')))`,
+      ).bind(learner.owner, JSON.stringify(source.course_ids), partIds(session), session.day).first<{ n: number }>()
       : day
         ? env.DB.prepare(
           `SELECT COUNT(*) AS n FROM recall_items i WHERE i.owner = ? AND i.course_id IN (SELECT value FROM json_each(?))
-           AND NOT EXISTS (SELECT 1 FROM recall_questions r WHERE r.item_id = i.id AND r.day = ? AND (r.session_id IS NULL OR r.status = 'set'))`,
+           AND NOT EXISTS (SELECT 1 FROM recall_questions r WHERE r.item_id = i.id AND r.day = ? AND r.status != 'ready' AND (r.session_id IS NULL OR r.status = 'set'))`,
         ).bind(learner.owner, JSON.stringify(source.course_ids), day).first<{ n: number }>()
         : null,
   ]);
@@ -377,17 +416,18 @@ async function recallView(env: Env, learner: Learner, rows: SetRow[], courses: C
   const left = rows.filter((r) => r.status === "set").length;
   const status = !rows.length ? "empty" : !next ? "done" : skipped && !session ? "skipped" : "ready";
   const seenConcepts = new Set<string>();
+  const nothingPassed = source.id && !inSession && !courses.some((c) => c.passed && source.course_ids.includes(c.id))
+    ? `Nothing in ${source.label} has been passed yet. Pass a module in one of its courses and its ideas come back here.` : null;
   // The words under the heading are written here, so the web app and both phone apps say the same thing.
   const lead = {
     empty: off
       ? "Every course is turned off for daily recall. Choose the courses it draws from in Settings."
-      : source.id && !inSession && !courses.some((c) => c.passed && source.course_ids.includes(c.id))
-        ? `Nothing in ${source.label} has been passed yet. Pass a module in one of its courses and its ideas come back here.`
-      : inSession
-        ? "Your ideas due today are in the course recall you started. Finish it there, and anything left comes back here."
-        : "When you pass a module, its ideas come back here a few days later as new questions.",
+      : nothingPassed ?? (inSession
+        ? "Your ideas due today are in the recall you started. Finish it, and anything left comes back here."
+        : "When you pass a module, its ideas come back here a few days later as new questions."),
     skipped: "Recall is skipped for today.",
-    done: answered ? `Recall done, ${correct} of ${answered} right.` : "Recall done for today.",
+    // Part-way through when the source changed to one with nothing to ask.
+    done: aside && nothingPassed ? nothingPassed : answered ? `Recall done, ${correct} of ${answered} right.` : "Recall done for today.",
     ready: left < rows.length
       ? `${left} of ${rows.length} left.`
       : `${plural(rows.length, "question")} from ${session || source.id ? source.label : "your courses"}. About ${plural(Math.max(1, Math.round(rows.length * 0.4)), "minute")}.`,
@@ -398,12 +438,12 @@ async function recallView(env: Env, learner: Learner, rows: SetRow[], courses: C
     status,
     lead,
     /** "day" for the day's set, "course" for a "Recall this course" session, "curriculum" for one over picked courses. */
-    scope: !session ? "day" : session.course_ids ? "curriculum" : "course",
+    scope: !session ? "day" : session.several ? "curriculum" : "course",
     /** What it draws from. `id` is the curriculum daily recall uses, or null. */
     source: { id: source.id, label: source.label },
     /** The session to send with "5 more", or null for the day's set. */
     session: session?.id ?? null,
-    course_id: session && !session.course_ids ? session.course_id : null,
+    course_id: session && !session.several ? session.parts[0]!.course_id : null,
     off,
     total: rows.length,
     answered,
@@ -508,7 +548,7 @@ async function state(env: Env, learner: Learner, owner: string | null, now: numb
   const cards = courses ?? (await listCourses(env, owner));
   if (session) {
     const streak = await streakView(env, learner, now);
-    const course = cards.find((c) => c.id === session.course_id);
+    const course = cards.find((c) => c.id === session.parts[0]?.course_id);
     const source = { id: null, label: session.title ?? course?.title ?? course?.prompt ?? "this course", course_ids: sessionCourses(session) };
     return { streak, recall: await recallView(env, learner, await loadSession(env, session), cards, false, now, source, session) };
   }
@@ -518,7 +558,9 @@ async function state(env: Env, learner: Learner, owner: string | null, now: numb
   const streak = await streakView(env, learner, now);
   // An empty day can mean the ideas due are all open in a course session started first, so Today says so.
   const inSession = !rows.length && (await openToday(env, learner.owner, day)).size > 0;
-  return { streak, recall: await recallView(env, learner, rows, cards, streak.recall_skipped, now, source, null, inSession) };
+  const aside = rows.length > 0 && !rows.some((r) => r.status === "set")
+    && Boolean(await env.DB.prepare("SELECT 1 FROM recall_questions WHERE owner = ? AND day = ? AND session_id IS NULL AND status = 'ready'").bind(learner.owner, day).first());
+  return { streak, recall: await recallView(env, learner, rows, cards, streak.recall_skipped, now, source, null, inSession, aside) };
 }
 
 /** Everything the Today screen needs, in one call. */
@@ -535,6 +577,8 @@ export async function today(env: Env, owner: string | null, zone?: string | null
     recall,
     continue: current,
     up_next: await upNext(env, courses, current),
+    /** A recall session started today and not finished, to carry on with. */
+    unfinished: (await openSessions(env, learner.owner, streak.day, courses))[0]?.card ?? null,
     picks: courses.length ? [] : await starterPicks(env),
   };
 }
@@ -558,8 +602,35 @@ export async function recallChoices(env: Env, owner: string | null, id: string) 
   return { options: row.options ? (JSON.parse(row.options) as string[]) : null, answered: row.status === "answered" || Boolean(inCourse) };
 }
 
-const findSession = (env: Env, key: string, id: string | null) =>
-  id ? env.DB.prepare("SELECT * FROM recall_sessions WHERE id = ? AND owner = ?").bind(id, key).first<Session>() : Promise.resolve(null);
+const asSession = (rows: SessionRow[]): Session => ({
+  id: rows[0]!.group_id ?? rows[0]!.id, day: rows[0]!.day, title: rows[0]!.title, several: rows[0]!.group_id !== null,
+  parts: rows.map(({ id, course_id }) => ({ id, course_id })),
+});
+
+/** A session by its id, or by the id of one of its parts, which is what its questions hold. */
+async function findSession(env: Env, key: string, id: string | null): Promise<Session | null> {
+  if (!id) return null;
+  const { results } = await env.DB.prepare(
+    `SELECT * FROM recall_sessions WHERE owner = ? AND (id = ? OR group_id = ? OR group_id = (SELECT group_id FROM recall_sessions WHERE id = ?))`,
+  ).bind(key, id, id, id).all<SessionRow>();
+  return results.length ? asSession(results) : null;
+}
+
+/** Today's sessions that still have a question open, newest first, with how to show each one. */
+async function openSessions(env: Env, key: string, day: string, courses: CourseCard[] = []) {
+  const { results } = await env.DB.prepare(
+    `SELECT s.*, (SELECT COUNT(*) FROM recall_questions r WHERE r.session_id = s.id AND r.status = 'set') AS open
+     FROM recall_sessions s WHERE s.owner = ? AND s.day = ? ORDER BY s.created_at DESC`,
+  ).bind(key, day).all<SessionRow & { open: number }>();
+  const groups = new Map<string, (SessionRow & { open: number })[]>();
+  for (const row of results) groups.set(row.group_id ?? row.id, [...(groups.get(row.group_id ?? row.id) ?? []), row]);
+  return [...groups.values()].map((rows) => {
+    const session = asSession(rows);
+    const left = rows.reduce((sum, r) => sum + r.open, 0);
+    const course = courses.find((c) => c.id === session.parts[0]!.course_id);
+    return { session, left, card: { session: session.id, label: session.title ?? course?.title ?? course?.prompt ?? "Recall", left: `${plural(left, "question")} left` } };
+  }).filter((s) => s.left > 0);
+}
 
 const revealAttempt = (row: SetRow, attempt: Attempt) => ({
   question_id: row.id, response: attempt.response, verdict: attempt.verdict, score: attempt.score, confidence: attempt.confidence,
@@ -580,7 +651,7 @@ export async function answerRecall(env: Env, owner: string | null, id: string, r
   if (row.origin === "course") {
     // A question from a course in progress: the course grades it, exactly as on its own screen.
     const result = await answerQuestion(env, row.course_question_id!, rawResponse, owner, zone);
-    await env.DB.prepare("UPDATE recall_questions SET status = 'answered' WHERE id = ? AND status = 'set'").bind(row.id).run();
+    await env.DB.prepare("UPDATE recall_questions SET status = 'answered' WHERE id = ? AND status IN ('set', 'ready')").bind(row.id).run();
     await countDay(env, learner, await currentDay(env, learner, now));
     return { result: { ...result, question_id: row.id }, schedule: null, ...(await state(env, learner, owner, now)) };
   }
@@ -613,12 +684,13 @@ export async function answerRecall(env: Env, owner: string | null, id: string, r
     const day = await currentDay(env, learner, now);
     const attemptId = crypto.randomUUID();
     // One transaction. The attempt is stored only while the question is still open, so if another request answered
-    // or skipped it first, this attempt isn't stored, and then nothing else here applies.
+    // or skipped it first, this attempt isn't stored, and then nothing else here applies. A question set aside by a
+    // change of source still takes its answer.
     const mine = "EXISTS (SELECT 1 FROM recall_attempts WHERE id = ?)";
     await env.DB.batch([
       env.DB.prepare(
         `INSERT INTO recall_attempts (id, owner, question_id, item_id, course_id, concept, day, response, verdict, score, confidence, error_type, feedback, days_since_last, stability_before, stability_after, due_in_days, created_at)
-         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM recall_questions WHERE id = ? AND status = 'set')
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM recall_questions WHERE id = ? AND status IN ('set', 'ready'))
          ON CONFLICT (question_id) DO NOTHING`,
       ).bind(attemptId, learner.owner, row.id, item.id, row.course_id, row.concept, day, chosen, graded.verdict, SCORE[graded.verdict], graded.confidence, graded.errorType, graded.feedback, elapsed, item.stability, memory.stability, days, now, row.id),
       env.DB.prepare(`UPDATE recall_questions SET status = 'answered' WHERE id = ? AND ${mine}`).bind(row.id, attemptId),
@@ -655,19 +727,20 @@ export async function moreRecall(env: Env, owner: string | null, zone?: string |
     const session = await findSession(env, learner.owner, sessionId);
     if (!session) throw new AnswerError("That recall session doesn't exist.", 404);
     const rows = await loadSession(env, session);
-    const start = rows.length ? Math.max(...rows.map((r) => r.position)) + 1 : 0;
+    const start = (await env.DB.prepare("SELECT COALESCE(MAX(position) + 1, 0) AS n FROM recall_questions WHERE session_id IN (SELECT value FROM json_each(?))").bind(partIds(session)).first<{ n: number }>())!.n;
     const day = await currentDay(env, learner, now);
     // A session belongs to the day it was started on, so it isn't extended into the next one.
     if (session.day !== day) throw new AnswerError("That recall session was on another day. Tap Recall to start a new one.", 409);
-    await addToSet(env, learner.owner, session.day, start, await pick(env, learner, owner, day, now, MORE, rows, { courses: sessionCourses(session), fresh: false }), now, session.id);
+    await addToSet(env, learner.owner, session.day, start, await pick(env, learner, owner, day, now, MORE, rows, { courses: sessionCourses(session), fresh: false }), now, session);
     return state(env, learner, owner, now, undefined, session);
   }
   const day = await currentDay(env, learner, now);
   const source = await dailySource(env, owner);
   const rows = await daySet(env, learner, owner, day, now, source);
   if (rows.length) {
-    const start = Math.max(...rows.map((r) => r.position)) + 1;
-    await addToSet(env, learner.owner, day, start, await pick(env, learner, owner, day, now, MORE, rows, { courses: source.course_ids, fresh: true }), now);
+    const drafts = await pick(env, learner, owner, day, now, MORE, rows, { courses: source.course_ids, fresh: true });
+    await addToSet(env, learner.owner, day, await nextPosition(env, learner.owner, day), drafts, now);
+    await followSource(env, learner, owner, now, source);
     await setRecallSkipped(env, learner, day, false);
   }
   return state(env, learner, owner, now);
@@ -725,49 +798,50 @@ export async function courseRecall(env: Env, owner: string | null, courseId: str
 }
 
 /** Today's session on exactly these courses that still has a question open, if any. */
-const openSession = (env: Env, key: string, day: string, target: { course: string } | { courses: string }) => env.DB.prepare(
-  `SELECT s.* FROM recall_sessions s WHERE s.owner = ? AND s.day = ? AND ${"course" in target ? "s.course_ids IS NULL AND s.course_id = ?" : "s.course_ids = ?"}
-   AND EXISTS (SELECT 1 FROM recall_questions r WHERE r.session_id = s.id AND r.status = 'set') ORDER BY s.created_at DESC LIMIT 1`,
-).bind(key, day, "course" in target ? target.course : target.courses).first<Session>();
+async function openSession(env: Env, key: string, day: string, courseIds: string[], several: boolean) {
+  const wanted = String([...courseIds].sort());
+  return (await openSessions(env, key, day)).find(({ session }) => session.several === several && String(sessionCourses(session)) === wanted)?.session ?? null;
+}
 
 /**
  * Start a session on these courses, or carry on with today's open one. Draws from their passed modules only, due
  * ideas first, then the ones fading fastest. `several` holds the name of a session over picked courses.
+ * Questions left open on these courses in another session are set aside, so an unfinished one can't hold on to ideas.
  */
 async function startSession(env: Env, learner: Learner, owner: string | null, courseIds: string[], several: { title: string } | null, now: number) {
+  const key = learner.owner;
   const day = await currentDay(env, learner, now);
-  const list = JSON.stringify(courseIds);
-  const target = several ? { courses: list } : { course: courseIds[0]! };
-  const open = await openSession(env, learner.owner, day, target);
+  const open = await openSession(env, key, day, courseIds, Boolean(several));
   if (open) {
     // The same courses may have been given a name since.
-    if (several && several.title !== open.title) await env.DB.prepare("UPDATE recall_sessions SET title = ? WHERE id = ?").bind(several.title, open.id).run();
+    if (several && several.title !== open.title) await env.DB.prepare("UPDATE recall_sessions SET title = ? WHERE owner = ? AND group_id = ?").bind(several.title, key, open.id).run();
     return state(env, learner, owner, now, undefined, { ...open, title: several?.title ?? null });
   }
 
+  const list = JSON.stringify(courseIds);
+  await env.DB.prepare("UPDATE recall_questions SET status = 'ready' WHERE owner = ? AND day = ? AND session_id IS NOT NULL AND status = 'set' AND course_id IN (SELECT value FROM json_each(?))")
+    .bind(key, day, list).run();
   const drafts = await pick(env, learner, owner, day, now, learner.daily_goal, [], { courses: courseIds, fresh: false });
   if (!drafts.length) {
-    const asked = await openToday(env, learner.owner, day);
-    const { results: mine } = await env.DB.prepare("SELECT id FROM recall_items WHERE owner = ? AND course_id IN (SELECT value FROM json_each(?))").bind(learner.owner, list).all<{ id: string }>();
+    const asked = await openToday(env, key, day);
+    const { results: mine } = await env.DB.prepare("SELECT id FROM recall_items WHERE owner = ? AND course_id IN (SELECT value FROM json_each(?))").bind(key, list).all<{ id: string }>();
     const whose = several ? "These courses'" : "This course's";
     throw new AnswerError(mine.some((item) => asked.has(item.id))
       ? `${whose} ideas are in today's daily recall. Answer them on Today first.`
       : `There are no questions to ask on ${whose.toLowerCase()} ideas yet.`, 409);
   }
-  const session: Session = {
-    id: crypto.randomUUID(), owner: learner.owner, course_id: several ? drafts[0]!.course_id : courseIds[0]!, day, created_at: now,
-    course_ids: several ? list : null, title: several?.title ?? null,
-  };
+  const groupId = several ? crypto.randomUUID() : null;
+  const session = asSession(courseIds.map((course_id) => ({ id: crypto.randomUUID(), owner: key, course_id, day, created_at: now, group_id: groupId, title: several?.title ?? null })));
   try {
     // One transaction: if another request claimed any of these ideas first, no session is made.
     await env.DB.batch([
-      env.DB.prepare("INSERT INTO recall_sessions (id, owner, course_id, day, created_at, course_ids, title) VALUES (?, ?, ?, ?, ?, ?, ?)")
-        .bind(session.id, session.owner, session.course_id, session.day, session.created_at, session.course_ids, session.title),
-      ...insertDrafts(env, learner.owner, day, 0, drafts, now, session.id),
+      ...session.parts.map((part) => env.DB.prepare("INSERT INTO recall_sessions (id, owner, course_id, day, created_at, group_id, title) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .bind(part.id, key, part.course_id, day, now, groupId, session.title)),
+      ...insertDrafts(env, key, day, 0, drafts, now, session),
     ]);
   } catch (error) {
     console.log(JSON.stringify({ message: "a recall session was started at the same time", error: String(error) }));
-    const other = await openSession(env, learner.owner, day, target);
+    const other = await openSession(env, key, day, courseIds, Boolean(several));
     if (other) return state(env, learner, owner, now, undefined, other);
     throw new AnswerError("Recall was starting somewhere else at the same time. Try again.", 409);
   }
@@ -809,9 +883,15 @@ async function reachOf(env: Env, owner: string | null, courseIds: string[], cour
   return { ...recall, reason, next };
 }
 
-/** Recall over a saved curriculum, or over courses just picked. Throws with the reason when there is nothing to ask. */
-export async function startCurriculumRecall(env: Env, owner: string | null, target: { curriculum_id?: unknown; course_ids?: unknown }, zone?: string | null, now = Date.now()) {
+/** Recall over a saved curriculum, over courses just picked, or carrying on with today's `session`. Throws with the reason when there is nothing to ask. */
+export async function startCurriculumRecall(env: Env, owner: string | null, target: { curriculum_id?: unknown; course_ids?: unknown; session?: unknown }, zone?: string | null, now = Date.now()) {
   const learner = await getLearner(env, owner, zone, now);
+  if (target.session !== undefined) {
+    const session = typeof target.session === "string" ? await findSession(env, learner.owner, target.session) : null;
+    if (!session) throw new AnswerError("That recall session doesn't exist.", 404);
+    if (session.day !== (await currentDay(env, learner, now))) throw new AnswerError("That recall session was on another day. Start a new one.", 409);
+    return state(env, learner, owner, now, undefined, session);
+  }
   const saved = target.curriculum_id === undefined ? null : await findCurriculum(env, owner, target.curriculum_id);
   const courseIds = saved ? [...saved.course_ids].sort() : await checkCourses(env, owner, target.course_ids);
   await seedItems(env, owner, learner.owner, now);
@@ -826,17 +906,19 @@ export async function startCurriculumRecall(env: Env, owner: string | null, targ
 export async function curriculaView(env: Env, owner: string | null, zone?: string | null, now = Date.now()) {
   const learner = await getLearner(env, owner, zone, now);
   const listed = await recallCourses(env, owner, zone, now);
-  const [saved, source, all, groups, counts] = await Promise.all([
-    loadCurricula(env, owner), dailySource(env, owner), allCourses(env, owner), courseGroups(env, owner), itemCounts(env, learner, await currentDay(env, learner, now)),
-  ]);
+  const day = await currentDay(env, learner, now);
   const cards = listed.map((c) => c.course);
+  const [saved, source, all, groups, counts, open] = await Promise.all([
+    loadCurricula(env, owner), dailySource(env, owner), allCourses(env, owner), courseGroups(env, owner), itemCounts(env, learner, day), openSessions(env, learner.owner, day, cards),
+  ]);
   const describe = async (id: string | null, name: string | null, label: string, courseIds: string[]) => ({
     id, name, label, course_ids: courseIds, daily: source.id === id, courses: plural(courseIds.length, "course"),
     recall: await reachOf(env, owner, courseIds, cards, counts),
   });
   return {
     source: { id: source.id, label: source.label },
-    all: await describe(null, null, all.label, all.course_ids),
+    unfinished: open[0]?.card ?? null,
+    all: await describe(null, null, all.label, all.course_ids).then((d) => (d.course_ids.length ? d : { ...d, recall: { ...d.recall, reason: "Every course is taken out, so with this choice daily recall is off." } })),
     curricula: await Promise.all(saved.map((c) => describe(c.id, c.name, c.label, c.course_ids))),
     groups: grouped(listed, groups),
   };
@@ -848,13 +930,12 @@ type Saving = CurriculumChange & { daily?: unknown };
 export async function saveCurriculum(env: Env, owner: string | null, id: string | null, change: Saving, zone?: string | null, now = Date.now()) {
   if (change.daily !== undefined && typeof change.daily !== "boolean") throw new AnswerError("Pick one of the choices on the screen.", 400);
   const learner = await getLearner(env, owner, zone, now);
-  const before = await dailySource(env, owner);
   if (id) await updateCurriculum(env, owner, id, change, now);
   const saved = id ?? (await createCurriculum(env, owner, change, now));
-  // Written every time, so a curriculum that lost all its courses, and with them its place as the source, doesn't
-  // take that place back when courses are added to it again.
-  await setDailySource(env, owner, change.daily === true ? saved : change.daily === false && before.id === saved ? null : before.id);
-  if (change.daily || before.id === saved) await resetDay(env, learner, owner, now);
+  // Written only when asked for, so renaming a curriculum can't undo a choice made in another tab.
+  if (change.daily === true) await setDailySource(env, owner, saved);
+  else if (change.daily === false) await leaveDailySource(env, owner, saved);
+  await resetDay(env, learner, owner, now);
   return { id: saved, ...(await curriculaView(env, owner, zone, now)) };
 }
 
@@ -903,19 +984,13 @@ export async function checkRecallCourses(env: Env, owner: string | null, change:
 }
 
 /**
- * Put courses in or take them out of "All your courses". While that is the source, a course taken out leaves today's
- * set at once: its unanswered questions there are removed, and what was answered stays. A course put back comes up
- * from the next set, or with "5 more" today. While a curriculum is the source, today's set doesn't change.
+ * Put courses in or take them out of "All your courses". While that is the source, today's set follows at once, as
+ * for any change of source (resetDay). While a curriculum is the source, today's set doesn't change.
  */
 export async function setRecallCourses(env: Env, owner: string | null, choices: CourseChoice[], zone?: string | null, now = Date.now()) {
   if (!choices.length) return;
-  const learner = await getLearner(env, owner, zone, now);
-  const day = await currentDay(env, learner, now);
-  const inUse = (await dailySource(env, owner)).id === null;
-  await env.DB.batch(choices.flatMap(([id, on]) => [
-    env.DB.prepare("UPDATE courses SET in_recall = ? WHERE id = ? AND owner IS ?").bind(on ? 1 : 0, id, owner),
-    ...(on || !inUse ? [] : [env.DB.prepare("DELETE FROM recall_questions WHERE owner = ? AND course_id = ? AND day = ? AND session_id IS NULL AND status = 'set'").bind(learner.owner, id, day)]),
-  ]));
+  await env.DB.batch(choices.map(([id, on]) => env.DB.prepare("UPDATE courses SET in_recall = ? WHERE id = ? AND owner IS ?").bind(on ? 1 : 0, id, owner)));
+  await resetDay(env, await getLearner(env, owner, zone, now), owner, now);
 }
 
 /* Settings */

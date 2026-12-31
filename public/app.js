@@ -807,7 +807,8 @@ function drawToday(data, token, view = {}) {
       recall.off
         ? h("section", { class: "card" }, h("h2", { class: "card-title" }, "Daily recall is off"), h("p", { class: "muted" }, recall.lead),
           h("div", { class: "actions" }, h("a", { class: "button", href: "#/curricula" }, "Choose courses")))
-        : recall.status === "empty" && data.continue ? h("section", { class: "card" }, h("h2", { class: "card-title" }, "Recall starts soon"), h("p", { class: "muted" }, recall.lead)) : null,
+        : recall.status === "empty" && data.continue ? h("section", { class: "card" }, h("h2", { class: "card-title" }, data.unfinished ? "Recall in progress" : "Recall starts soon"), h("p", { class: "muted" }, recall.lead),
+          data.unfinished ? h("div", { class: "actions" }, h("button", { class: "button", type: "button", onclick: (event) => startCurriculum({ session: data.unfinished.session }, event.currentTarget, (e) => { live.textContent = e.message; }) }, "Carry on")) : null) : null,
       data.continue ? null : h("section", { class: "card" },
         h("h2", { class: "card-title" }, "Start your first course"),
         h("p", { class: "muted" }, "Say what you want to learn, or pick a ready-made course. Questions you get right come back here a few days later."),
@@ -838,10 +839,12 @@ function recallButton(courseId, recall, back, tone = "button-quiet") {
   const button = h("button", {
     class: `button ${tone}`, type: "button", disabled: !recall.available,
     onclick: async () => {
+      const token = renderToken;
       button.disabled = true;
       error.hidden = true;
       try {
         const state = await api(`/api/courses/${courseId}/recall`, { method: "POST" });
+        if (token !== renderToken) return; // The learner has gone somewhere else.
         courseSession = { id: courseId, data: { ...state, back, backLabel: "Back to the course" } };
         location.hash = `#/course/${courseId}/recall`;
       } catch (e) {
@@ -1027,9 +1030,11 @@ async function renderCurricula(id = null) {
 
 /** Start a session on a saved curriculum or on picked courses. A 409 with `next` names the course to carry on with. */
 async function startCurriculum(target, button, fail) {
+  const token = renderToken;
   button.disabled = true;
   try {
     const state = await api("/api/recall/session", { method: "POST", body: JSON.stringify(target) });
+    if (token !== renderToken) return; // The learner has gone somewhere else.
     courseSession = { id: CURRICULUM, data: { ...state, back: "#/curricula", backLabel: "Back to your curricula" } };
     location.hash = "#/curricula/recall";
   } catch (e) {
@@ -1039,7 +1044,8 @@ async function startCurriculum(target, button, fail) {
 }
 const nextLink = (next) => next ? h("a", { href: `#/course/${next.id}` }, `Carry on with ${next.title}`) : null;
 
-function drawCurricula(data, token, id) {
+/** `draft` is the choice being made in the picker. It is kept when the list above it is drawn again. */
+function drawCurricula(data, token, id, draft = { picked: new Set(), name: "", daily: false }) {
   if (!data.groups.length) {
     return mount(app, h("header", { class: "course-head" }, h("div", {}, h("h1", {}, "Curricula"), h("p", {}, "A curriculum is a set of your courses to recall together. Start a course first, then pick it here."))),
       h("div", { class: "actions" }, h("a", { class: "button", href: "#/courses" }, "Plan a course"), h("a", { class: "button button-ink", href: "#/library" }, "Browse the library")));
@@ -1053,7 +1059,7 @@ function drawCurricula(data, token, id) {
         h("div", {}, h("h1", {}, all ? "All your courses" : editing.label),
           h("p", {}, all ? "Daily recall uses these unless you choose a curriculum. New courses join by themselves." : "Change the courses or the name. Your courses and their schedule stay as they are.")),
         h("a", { class: "link-button", href: "#/curricula" }, "Close")),
-      curriculumPicker(data, token, editing, all));
+      curriculumPicker(data, token, editing, all, { picked: new Set(editing.course_ids), name: editing.name ?? "", daily: editing.daily }));
   }
   const error = h("p", { class: "error-text", role: "alert", hidden: true });
   const fail = (e) => { mount(error, e.message, " ", nextLink(e.data?.next)); error.hidden = false; };
@@ -1064,7 +1070,7 @@ function drawCurricula(data, token, id) {
       await api("/api/settings", { method: "PUT", body: JSON.stringify({ recall_source: sourceId }) });
       const fresh = await api("/api/curricula");
       if (token !== renderToken) return;
-      drawCurricula(fresh, token, null);
+      drawCurricula(fresh, token, null, draft);
       app.querySelector(`[data-key="${CSS.escape(sourceId ?? "all")}"]`)?.focus();
       live.textContent = `Daily recall draws from ${fresh.source.label}.`;
     } catch (e) {
@@ -1079,22 +1085,25 @@ function drawCurricula(data, token, id) {
     h("div", { class: "curriculum-actions" },
       h("button", {
         class: `chip toggle${c.daily ? " chip-on" : ""}`, type: "button", "aria-pressed": String(c.daily), "aria-label": `Use ${c.label} for daily recall`,
-        "data-key": c.id ?? "all", disabled: !c.course_ids.length && !c.daily, onclick: (event) => (c.daily ? null : choose(c.id, event)),
+        "data-key": c.id ?? "all", disabled: Boolean(c.id) && !c.course_ids.length, onclick: (event) => (c.daily ? null : choose(c.id, event)),
       }, c.daily ? "Daily recall" : "Use for daily"),
       c.id ? h("button", { class: "chip", type: "button", disabled: !c.recall.available, "aria-label": `Recall ${c.label} now`, onclick: (event) => startCurriculum({ curriculum_id: c.id }, event.currentTarget, fail) }, "Recall now") : null,
       h("a", { class: "chip", href: `#/curricula/${c.id ?? "all"}`, "aria-label": `Edit ${c.label}` }, "Edit")));
+  const rest = data.unfinished && h("div", { class: "curriculum" },
+    h("div", {}, h("h3", {}, data.unfinished.label), h("p", { class: "muted" }, `Recall you started today · ${data.unfinished.left}`)),
+    h("div", { class: "curriculum-actions" }, h("button", { class: "chip", type: "button", onclick: (event) => startCurriculum({ session: data.unfinished.session }, event.currentTarget, fail) }, "Carry on")));
   mount(app,
     h("header", { class: "course-head" },
       h("div", {}, h("h1", {}, "Curricula"), h("p", {}, "A curriculum is a set of your courses to recall together. Daily recall draws from one choice at a time: all your courses, or one curriculum.")),
       h("a", { class: "link-button", href: "#/" }, "Back to Today")),
     h("div", { class: "curricula" },
-      h("section", { class: "panel curriculum-list", "aria-label": "What daily recall draws from" }, [data.all, ...data.curricula].map(row), error),
-      h("section", {}, h("h2", { class: "picker-title" }, "Pick courses"), curriculumPicker(data, token, null, false))));
+      h("section", { class: "panel curriculum-list", "aria-label": "What daily recall draws from" }, rest, [data.all, ...data.curricula].map(row), error),
+      h("section", {}, h("h2", { class: "picker-title" }, "Pick courses"), curriculumPicker(data, token, null, false, draft))));
 }
 
 /** The tree of courses, with a box on each topic that ticks everything under it, and what to do with the choice. */
-function curriculumPicker(data, token, editing, all) {
-  const picked = new Set(editing ? editing.course_ids : []);
+function curriculumPicker(data, token, editing, all, draft) {
+  const { picked } = draft;
   const everything = data.groups.flatMap((g) => g.courses);
   const error = h("p", { class: "error-text", role: "alert", hidden: true });
   const fail = (e) => { mount(error, e.message, " ", nextLink(e.data?.next)); error.hidden = false; };
@@ -1134,9 +1143,9 @@ function curriculumPicker(data, token, editing, all) {
     } }, label);
     return button;
   };
-  const name = all ? null : h("input", { type: "text", name: "curriculum-name", maxlength: "60", value: editing?.name ?? "", placeholder: "Name it, if you like", autocomplete: "off", "aria-label": "Curriculum name (optional)" });
-  const daily = all ? null : h("input", { type: "checkbox" });
-  if (daily) daily.checked = Boolean(editing?.daily);
+  const name = all ? null : h("input", { type: "text", name: "curriculum-name", maxlength: "60", value: draft.name, placeholder: "Name it, if you like", autocomplete: "off", "aria-label": "Curriculum name (optional)", oninput: () => { draft.name = name.value; } });
+  const daily = all ? null : h("input", { type: "checkbox", name: "daily", onchange: () => { draft.daily = daily.checked; } });
+  if (daily) daily.checked = draft.daily;
   const done = async (message) => {
     if (token !== renderToken) return;
     live.textContent = message;
@@ -1147,7 +1156,8 @@ function curriculumPicker(data, token, editing, all) {
   let savedId = editing?.id ?? null;
   const store = async () => {
     const { id } = await api(savedId ? `/api/curricula/${savedId}` : "/api/curricula", {
-      method: savedId ? "PUT" : "POST", body: JSON.stringify({ name: name.value, course_ids: [...picked], daily: daily.checked }),
+      method: savedId ? "PUT" : "POST", // Sent only when changed, so saving here can't undo a choice made in another tab.
+      body: JSON.stringify({ name: name.value, course_ids: [...picked], ...(daily.checked === Boolean(editing?.daily) ? {} : { daily: daily.checked }) }),
     });
     return (savedId = id);
   };
