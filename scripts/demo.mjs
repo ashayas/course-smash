@@ -43,7 +43,7 @@ for (const name of readdirSync(join(ROOT, "migrations")).filter((f) => f.endsWit
 }
 if (keep) {
   // Every learner's courses go, and with them their questions, answers and recall. The library stays as it is.
-  db.exec("DELETE FROM courses; DELETE FROM catalog_courses WHERE visibility = 'private'; DELETE FROM learners; DELETE FROM learner_days;");
+  db.exec("DELETE FROM courses; DELETE FROM catalog_courses WHERE visibility = 'private'; DELETE FROM learners; DELETE FROM learner_days; DELETE FROM curricula;");
 }
 db.close();
 if (!keep) execFileSync("node", [join(ROOT, "scripts/catalog/import.mjs"), "--sqlite", file], { stdio: "inherit" });

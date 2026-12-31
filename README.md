@@ -67,12 +67,13 @@ The app opens on Today: about 10 questions from what you've already learned, you
 
 - **What comes back.** Each subtopic of a module you've passed is a recall item with its own schedule (`src/fsrs.ts`, FSRS-5 with its default weights). A miss comes back in a day or two, a right answer in about 3 days, then about 10 days, a month and 3 months. Nothing waits longer than 180 days.
 - **The day's set** (`src/recall.ts`) is the most overdue items, at most 4 from one course, plus up to 3 unanswered questions from courses in progress, then items that aren't due yet. "5 more questions" adds to it by the same rules.
+- **What it draws from** (`src/curricula.ts`). One source at a time: all your courses, less any you've taken out, or one curriculum, a set of courses you pick and can name. Choosing a source changes today's unanswered questions at once. You can also recall a curriculum, or any courses you tick, as a session on its own, which asks only about modules you've passed.
 - **The question** for an item is a bank question on that subtopic you haven't had, reviewed ones first, and the one closest in meaning to what you missed. When the bank runs out, the question you answered longest ago comes back. No model writes recall questions.
 - **Grading** is by the answer key for multiple choice, with no model. Short answers are graded as in a course.
 - **The streak** (`src/days.ts`) counts days with 5 answers, recall or course. A day is your own calendar day, turning over at 3:00 am, in the time zone your device sends in `X-Time-Zone`. Every 7 days in a row bank a rest day, up to 2, and a missed day spends one.
 - **Continue and Up next.** Today offers the course you answered in last. On its last module, it also suggests the library course it leads to. The cron writes the next round for any course whose round is fully answered, so the question is there when you come back.
 
-APIs: `GET /api/today`, `POST /api/recall/:id/answer`, `POST /api/recall/:id/skip`, `POST /api/recall/more`, `POST /api/recall/skip-day`, and `GET` and `PUT /api/settings`. `GET /api/stats` carries the same `streak` object.
+APIs: `GET /api/today`, `POST /api/recall/:id/answer`, `POST /api/recall/:id/skip`, `POST /api/recall/more`, `POST /api/recall/skip-day`, `POST /api/recall/session` (`curriculum_id` or `course_ids`), `GET` and `POST /api/curricula`, `PUT` and `DELETE /api/curricula/:id`, and `GET` and `PUT /api/settings` (`recall_source` is a curriculum's id, or null). `GET /api/stats` carries the same `streak` object.
 
 ## Screenshots
 
