@@ -15,8 +15,12 @@ class Statement {
   async all<T>() {
     return { results: this.db.prepare(this.sql).all(...this.params) as T[], success: true, meta: {} };
   }
-  async run() {
+  /** Runs at once, without yielding, so a batch's transaction can't be entered by another request. */
+  runNow() {
     return { success: true, meta: { changes: Number(this.db.prepare(this.sql).run(...this.params).changes) } };
+  }
+  async run() {
+    return this.runNow();
   }
 }
 
@@ -46,8 +50,7 @@ export function openDatabase(path: string, migrationsDir: string) {
     async batch(statements: Statement[]) {
       db.exec("BEGIN");
       try {
-        const results = [];
-        for (const statement of statements) results.push(await statement.run());
+        const results = statements.map((statement) => statement.runNow());
         db.exec("COMMIT");
         return results;
       } catch (error) {
