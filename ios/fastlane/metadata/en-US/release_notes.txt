@@ -3,3 +3,5 @@ Curricula. Pick any of your courses, save them together with a name if you like,
 Choose what daily recall draws from: all your courses, or one curriculum. Today says which it is, and Change takes you to the list. A recall you started and didn't finish waits there too.
 
 The switches for each course in You have moved: open Curricula and tap Edit on "All your courses".
+
+Math reads like math. Formulas in questions, options and explanations are now typeset, and a long one wraps to fit your phone.

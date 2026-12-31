@@ -14,7 +14,7 @@ const ATTRIBUTES = new Set([
   "fill", "stroke", "stroke-width", "stroke-dasharray", "stroke-linecap", "stroke-linejoin", "opacity", "fill-opacity",
   "stroke-opacity", "transform", "font-size", "font-weight", "font-family", "text-anchor", "dominant-baseline", "dx", "dy",
   "marker-end", "marker-start", "marker-mid", "markerwidth", "markerheight", "refx", "refy", "orient", "markerunits",
-  "preserveaspectratio", "letter-spacing", "role", "aria-label", "xmlns",
+  "preserveaspectratio", "letter-spacing", "font-style", "role", "aria-label", "xmlns",
 ]);
 const ENTITY = /&(?:amp|lt|gt|quot|apos|#\d{1,6}|#x[0-9a-f]{1,6});/gi;
 

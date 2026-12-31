@@ -38,6 +38,7 @@ To run against a local Worker, start `npm run dev` in the repo root and set `CS_
 | `CourseSmash/Design` | The design kit from `DESIGN.md`: colours, type, buttons, cards |
 | `CourseSmash/Text` | Formulas and markdown markers in model text, and question diagrams |
 | `CourseSmash/Screens` | Today and recall, curricula, login, home, library, course and questions, building picker, you, stats |
+| `CourseSmashTests` | Unit tests for formulas: typesetting, where a long one is cut, and what VoiceOver reads. They need no server |
 | `CourseSmashUITests` | A walkthrough of every flow, which also takes the screenshots |
 
 **The city art is shared with the web app.** `public/city.js` is bundled into the app as it is and run in JavaScriptCore. The SVG it returns is drawn natively, with the same looping motion as `public/styles.css`. A new building on the web shows up in the app on the next build. If `city.js` starts using an SVG element, attribute or animation class that `Art/SVG.swift` does not read, add it there.

@@ -182,6 +182,9 @@ data class AnswerResult(
     val correctIndex: Int? = null,
     val reference: String? = null,
     val sourceUrl: String? = null,
+    /** A drawing that explains the answer, built by the Worker once the answer is revealed. SVG, like a question's `figure`. */
+    val figure: String? = null,
+    val figureAlt: String? = null,
 )
 
 /** POST /api/courses/:id/advance */

@@ -46,6 +46,7 @@ import app.coursesmash.android.ui.LinkButton
 import app.coursesmash.android.ui.Meter
 import app.coursesmash.android.ui.Pill
 import app.coursesmash.android.ui.PillButton
+import app.coursesmash.android.ui.RichText
 import app.coursesmash.android.ui.T
 import app.coursesmash.android.ui.TextArea
 import app.coursesmash.android.ui.Theme
@@ -271,7 +272,7 @@ fun LibraryCourseScreen(model: AppModel, id: String) {
                             val percent = (item.missRate * 100).roundToInt()
                             Meter(item.concept, "$percent% missed", max(percent, 3) / 100.0, Theme.Orange, Modifier.padding(bottom = 14.dp))
                         }
-                        slips.questions.firstOrNull()?.let { T("Hardest question: “${plain(it.prompt)}”", TypeStyle.Small, color = Theme.Muted) }
+                        slips.questions.firstOrNull()?.let { RichText("Hardest question: “${it.prompt}”", TypeStyle.Small, color = Theme.Muted) }
                     }
                 }
             }

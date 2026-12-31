@@ -314,3 +314,22 @@ test("another account can't reach a learner's recall", async () => {
   assert.match(await ben.refuse("start_recall_session", { course_id: "wide-course" }), /not found/);
   assert.match(await ben.refuse("update_recall_settings", { courses: [{ course_id: "wide-course", included: false }] }), /your own courses/);
 });
+
+test("math options are answered by letter or as shown, and the first answer isn't called a repeat", async () => {
+  const env = makeEnv();
+  await wideCourse(env, 6);
+  const stored = JSON.stringify(["O(n)", "O(n^2)", "O(1)", "O(n^3)"]);
+  for (const table of ["questions", "catalog_questions"]) await env.DB.prepare(`UPDATE ${table} SET options = ?, correct_index = 1 WHERE kind = 'mcq'`).bind(stored).run();
+  const { call } = await connect(env);
+  let { question } = (await call("get_daily_recall")).recall;
+  for (const by of ["letter", "text"] as const) {
+    const right = question.options.find((o: { text: string }) => o.text === "\\(O(n^2)\\)");
+    assert.ok(right, JSON.stringify(question.options));
+    const view = await call("answer_recall_question", { question_id: question.question_id, response: right[by] });
+    assert.equal(view.result.verdict, "correct");
+    assert.equal(view.result.response, right.text);
+    assert.deepEqual(view.result.correct_option, right);
+    assert.equal(view.result.already_answered, false);
+    question = view.recall.question;
+  }
+});
