@@ -23,13 +23,13 @@ function rich(text) {
   return nodes;
 }
 const typeset = (tex, node, display) => window.katex.render(tex, node, { output: "htmlAndMathml", displayMode: display, throwOnError: true, strict: "ignore", trust: false, maxSize: 20, maxExpand: 200 });
-const displayTex = new WeakMap(); // The source of each display formula, in case fitMath has to set it again.
+const displayTex = new WeakMap(), inlineTex = new WeakMap(); // The source of each formula, in case fitMath has to set it again.
 function formula(tex, display) {
   const span = document.createElement("span");
   span.className = display ? "math math-display" : "math math-inline";
   try {
     typeset(tex, span, display);
-    if (display) displayTex.set(span, tex);
+    (display ? displayTex : inlineTex).set(span, tex);
   } catch {
     // Not LaTeX that KaTeX knows: show it as words in the app's own type, without the command backslashes.
     span.className = "math-plain";
@@ -47,12 +47,28 @@ const onlyFormula = (text) => /^\s*\\\((.+?)\\\)\s*$/.test(text || "") && [...te
 // A display formula wider than its line is set again so that it wraps the same way, still centred and in display
 // style, so the end of a long line (often the result) is never hidden off the edge. Only a part that can't wrap scrolls.
 const MATH_FLOOR = 0.75, ONE_LINE = 0.8;
+/** The width of the line a formula sits in. */
+function roomFor(span) {
+  let box = span.parentElement;
+  while (box !== app && getComputedStyle(box).display.startsWith("inline")) box = box.parentElement;
+  const style = getComputedStyle(box);
+  return box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+}
 function fitMath() {
+  // An option that is one formula has the room for full-size fractions and sums, as long as it fits on one line.
+  // (\displaystyle makes it one piece, so a long one keeps the inline form, which can wrap.)
+  for (const span of app.querySelectorAll(".option-math .math-inline:not([data-lone])")) {
+    const tex = inlineTex.get(span);
+    if (!tex) continue;
+    span.dataset.lone = "";
+    try {
+      typeset(`\\displaystyle ${tex}`, span, false);
+      const room = roomFor(span);
+      if ([...span.querySelectorAll(".katex-html > .katex-base")].some((base) => base.getBoundingClientRect().width > room)) typeset(tex, span, false);
+    } catch { typeset(tex, span, false); }
+  }
   const inline = [...app.querySelectorAll(".math-inline")].map((span) => {
-    let box = span.parentElement;
-    while (box !== app && getComputedStyle(box).display.startsWith("inline")) box = box.parentElement;
-    const style = getComputedStyle(box);
-    const room = box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const room = roomFor(span);
     const parts = [...span.querySelectorAll(".katex-html > .katex-base")].map((base) => base.getBoundingClientRect().width / (Number(span.dataset.scale) || 1));
     const widest = Math.max(0, ...parts);
     // An option that is one formula, a little too long for its line, reads better slightly smaller than broken after "=".
