@@ -164,7 +164,7 @@ textarea { min-height: 128px; resize: vertical; line-height: 1.35; }
 .why { background: var(--bio-ink); border-radius: 20px; padding: 14px 18px; font-size: 16px; margin-bottom: 22px; }
 .question { font-size: clamp(25px, 3vw, 35px); letter-spacing: -.03em; line-height: 1.1; margin-bottom: 28px; font-weight: 600; overflow-wrap: anywhere; }
 .question:focus { outline: none; }
-.options { display: grid; gap: 12px; border: 0; padding: 0; margin: 0 0 24px; }
+.options { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; border: 0; padding: 0; margin: 0 0 24px; min-width: 0; }
 .option { display: flex; gap: 14px; align-items: flex-start; background: var(--bio-ink); padding: 16px 20px; border-radius: 20px; cursor: pointer; transition: translate .25s var(--spring); overflow-wrap: anywhere; }
 .option:hover { translate: 3px 0; }
 .option input { position: absolute; opacity: 0; width: 1px; height: 1px; }
@@ -176,6 +176,8 @@ textarea { min-height: 128px; resize: vertical; line-height: 1.35; }
 .option.is-wrong, .option.is-wrong:has(input:checked) { background: var(--bio-orange); color: var(--bio-ink); }
 .option.is-correct .mark, .option.is-wrong .mark { background: var(--bio-ink); color: var(--bio-paper); }
 .option.locked { cursor: default; translate: none; }
+.option-text { flex: 1 1 auto; min-width: 0; min-height: 28px; }
+.option-math { align-items: center; }
 .actions { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-top: 24px; }
 .error-text { background: var(--bio-orange); color: var(--bio-ink); border-radius: 16px; padding: 12px 18px; font-size: 16px; font-weight: 500; margin-top: 16px; }
 
@@ -231,8 +233,21 @@ input[type=search] { width: 100%; background: var(--bio-ink); border: 0; border-
 /* Figures and formulas in questions */
 .figure { margin: 0 0 28px; background: var(--bio-paper); border-radius: 20px; padding: 18px; }
 .figure img { display: block; width: 100%; height: auto; max-height: 460px; object-fit: contain; }
-.math math { font-size: 1.05em; }
-.math-display { display: block; margin: 10px 0; overflow-x: auto; }
+.verdict .figure { margin: 16px 0 0; }
+/* Formulas are KaTeX's HTML. They take the colour of the text around them, and their size follows it. */
+.math { letter-spacing: normal; font-weight: 400; text-wrap: wrap; }
+.math .katex { font-size: 1.1em; }
+.question .math .katex { font-size: 1.04em; }
+.math-plain { overflow-wrap: anywhere; }
+/* A display formula is centred, and scrolls sideways in its own box when it is wider than the line. */
+.math-display { display: block; margin: .55em 0; padding: 3px 0; overflow-x: auto; overflow-y: hidden; text-align: center; scrollbar-width: thin; scrollbar-color: var(--bio-muted) transparent; }
+.math-display .katex-display { margin: 0; }
+.math-wrapped .katex { line-height: 1.5; }
+.math-display:last-child { margin-bottom: 0; } .math-display:first-child { margin-top: 0; }
+/* An inline formula with a part too wide to wrap, even set smaller (fitMath in app.js sets both). */
+.math-scroll { display: inline-block; max-width: 100%; padding: 3px 0; overflow-x: auto; overflow-y: hidden; vertical-align: middle; scrollbar-width: thin; scrollbar-color: var(--bio-muted) transparent; }
+.option .math-scroll, .verdict > p > .math-scroll, .verdict > p > .math-display { scrollbar-color: currentColor transparent; }
+.math-display:focus-visible, .math-scroll:focus-visible { outline-offset: 2px; }
 
 
 /* Header nav and footer */

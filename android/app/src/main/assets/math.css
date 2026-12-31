@@ -1,0 +1,13 @@
+/* The page behind ui/RichText.kt: one piece of text with formulas, set by KaTeX. The font and colour come from the app. */
+html, body { margin: 0; padding: 0; background: transparent; }
+body { overflow: hidden; overflow-wrap: anywhere; -webkit-text-size-adjust: none; }
+
+/* KaTeX's own size is tuned to sit beside Times. Inter Tight is larger on the line. The sizes are the web app's. */
+.katex { font-size: 1.1em; letter-spacing: normal; }
+.heading .katex { font-size: 1.04em; }
+
+/* A display formula is its own centred block. math.js shrinks it to fit, and wraps it when that is not enough. */
+.math-display { display: block; margin: 0.55em 0; text-align: center; }
+.math-display.first { margin-top: 0; }
+.math-display.last { margin-bottom: 0; }
+.math-display .katex-display { margin: 0; }

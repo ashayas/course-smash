@@ -54,7 +54,12 @@ import kotlin.math.abs
  *   csKeyUrl            optional, the answer-key helper for a local demo database (scripts/demo-keys.mjs). With it the
  *                       test answers correctly, apart from one recall question and one course question that it gets
  *                       wrong on purpose. Without it, or when the helper has no answer, it answers as it always has.
+ *   csMathGallery       optional, set to 1 to only log in, open the course "Algorithms and math" (the demo data made with
+ *                       `scripts/demo.mjs --math`) and take a picture of each of its questions and verdicts, as
+ *                       math-NN-stem and math-NN-verdict. The first answer is wrong on purpose.
  * Pictures named store-... are the ones the store screenshots are made from, each with its subject at the top.
+ * When the learner has a course titled "Algorithms and math", the test answers its first question, for a picture of
+ * formulas in a question and in a verdict. Without that course the step is skipped.
  * The test answers today's recall questions when the learner has any, and passes without them (`recall.status` of `empty`).
  * It starts one library course and one planned course, and deletes both before it ends. It changes the daily goal, the
  * short answers setting and whether the first course is in daily recall, and puts all three back. It recalls the
@@ -70,6 +75,9 @@ class WalkthroughTest {
     private companion object {
         /** With the answer key, the one answer in recall and the one in the course that are wrong on purpose. */
         const val WRONG_TURN = 2
+
+        /** The demo course whose questions are full of formulas. */
+        const val MATH_COURSE = "Algorithms and math"
     }
 
     private val arguments = InstrumentationRegistry.getArguments()
@@ -106,8 +114,16 @@ class WalkthroughTest {
             tap("log-out")
         }
 
-        // Login: a wrong password is refused, the right one gets in.
         waitFor("log-in", 15)
+        if (arguments.getString("csMathGallery") != null) {
+            rule.onNodeWithTag("username").performTextInput(user!!)
+            rule.onNodeWithTag("password").performTextInput(password!!)
+            rule.onNodeWithTag("password").performImeAction()
+            mathGallery()
+            return
+        }
+
+        // Login: a wrong password is refused, the right one gets in.
         shot("login")
         rule.onNodeWithTag("username").performTextInput(user!!)
         rule.onNodeWithTag("password").performTextInput("not-the-password")
@@ -154,6 +170,7 @@ class WalkthroughTest {
 
         scrollToFirst("course-card")
         shot("city-courses")
+        math()
 
         // Recall one course on its own, from its page.
         courseRecall()
@@ -482,6 +499,95 @@ class WalkthroughTest {
         Thread.sleep(1500)
         shot("today-recall-done")
         storeShot("store-today-after")
+    }
+
+    private val mathCard = hasTestTag("course-card") and hasText(MATH_COURSE, substring = true)
+
+    /** Formulas in a question and in its verdict, when the learner has the demo's math course. */
+    private fun math() {
+        if (runCatching { rule.onNode(hasScrollToNodeAction()).performScrollToNode(mathCard) }.isFailure) return
+        rule.onNode(mathCard).performClick()
+        if (waitForAny(listOf("check-answer", "try-again", "finished", "keep-going"), 240) == "check-answer") {
+            settleMath()
+            toTop("question", margin = 12)
+            shot("math-question")
+            if (exists("option-1")) {
+                tap("option-${option(mathKey(), "option", wrong = false) ?: 1}")
+                Thread.sleep(600)
+                shot("math-option-selected")
+                tap("check-answer")
+                waitFor("verdict", 60)
+                settleMath()
+                frameVerdict()
+                shot("math-verdict")
+            }
+        }
+        press("back")
+        waitFor("build-course", 20)
+    }
+
+    /** Every question of the math course in order: the stem, then the verdict. */
+    private fun mathGallery() {
+        waitFor("today-title", 240)
+        press("tab-city")
+        waitFor("build-course", 30)
+        Espresso.closeSoftKeyboard()
+        scrollTo("course-card", mathCard)
+        rule.onNode(mathCard).performClick()
+        for (number in 1..23) {
+            // The round ends early if a question could not be graded.
+            if (waitForAny(listOf("check-answer", "try-again", "finished"), 240) != "check-answer") return
+            val name = "math-%02d".format(number)
+            settleMath()
+            toTop("question", margin = 12)
+            picture("$name-stem")
+            val known = mathKey()
+            if (exists("option-0")) {
+                tap("option-${option(known, "option", wrong = number == 1) ?: 1}")
+                tap("check-answer")
+                waitFor("verdict", 60)
+            } else {
+                scrollTo("short-answer")
+                // The key is the reference answer, which has LaTeX in it. A learner would type it plainly.
+                rule.onNodeWithTag("short-answer").performTextInput(shortAnswer(known, wrong = false).replace(Regex("""\\[()\[\]]"""), "").replace("\\", ""))
+                Espresso.closeSoftKeyboard()
+                // A model grades a short answer. Without a verdict within a minute the gallery goes without this one,
+                // and stops, since the course only moves on from an answered question.
+                tap("check-answer")
+                if (runCatching { waitFor("verdict", 60) }.isFailure) return
+            }
+            settleMath()
+            frameVerdict()
+            picture("$name-verdict")
+            tap("keep-going")
+            rule.waitUntil(240_000) { !exists("keep-going") }
+        }
+    }
+
+    private fun mathKey() = key("/course?title=" + URLEncoder.encode(MATH_COURSE, "UTF-8"))
+
+    /** Waits until every formula on the screen has been laid out and drawn. */
+    private fun settleMath() {
+        Thread.sleep(600)
+        runCatching { rule.waitUntil(20_000) { !exists("math-pending") } }
+        Thread.sleep(1200)
+    }
+
+    /** Scrolls so the marked options and the verdict under them are on screen together, or as much of the verdict as fits. */
+    private fun frameVerdict() {
+        val page = rule.onAllNodes(hasScrollToNodeAction()).onFirst()
+        toTop(if (exists("option-0")) "option-0" else "question", margin = 12)
+        if (!exists("keep-going")) return
+        val top = rule.onNodeWithTag("verdict", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
+        val bottom = rule.onNodeWithTag("keep-going").fetchSemanticsNode().boundsInRoot.bottom
+        val frame = page.fetchSemanticsNode().boundsInRoot
+        val gap = 24 * instrumentation.targetContext.resources.displayMetrics.density
+        val distance = minOf(bottom + gap - frame.bottom, top - gap - frame.top)
+        if (distance > 0) {
+            page.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, distance) }
+            rule.waitForIdle()
+        }
+        Thread.sleep(600)
     }
 
     private var sawRight = false
@@ -814,9 +920,14 @@ class WalkthroughTest {
     }
 
     private fun shot(name: String) {
-        runCatching { rule.waitForIdle() }
         counter += 1
+        picture("%02d-%s".format(counter, name))
+    }
+
+    /** A screenshot under exactly this name. */
+    private fun picture(name: String) {
+        runCatching { rule.waitForIdle() }
         val bitmap = instrumentation.uiAutomation.takeScreenshot() ?: return
-        File(shots, "%02d-%s.png".format(counter, name)).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        File(shots, "$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 }

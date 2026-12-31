@@ -23,7 +23,7 @@ android {
         minSdk = 26
         targetSdk = 36
         // Raise versionCode for every upload to Google Play, and versionName for every release.
-        versionCode = 5
+        versionCode = 6
         versionName = "1.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", "\"https://coursesmash.app\"")
@@ -73,7 +73,8 @@ kotlin {
 
 val copyWebAssets = tasks.register<Copy>("copyWebAssets") {
     from(rootProject.file("../public/city.js"))
-    from(rootProject.file("../public/vendor/katex.min.js"))
+    // KaTeX with its stylesheet and the fonts the stylesheet asks for first.
+    from(rootProject.file("../public/vendor")) { include("katex.min.js", "katex.min.css", "fonts/*.woff2") }
     into(layout.buildDirectory.dir("generated/webAssets"))
 }
 tasks.named("preBuild") { dependsOn(copyWebAssets) }

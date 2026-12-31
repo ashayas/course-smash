@@ -17,7 +17,11 @@ import XCTest
 ///                                            With it the test answers correctly, apart from one recall question and one
 ///                                            course question it gets wrong on purpose. Without it, or when the helper has
 ///                                            no answer, the test picks options in turn, as it does against production.
+///   TEST_RUNNER_CS_MATH_GALLERY              optional, set to 1 to capture every question of the demo course "Algorithms and math"
+///                                            (node scripts/demo.mjs <db> --math) and nothing else: math-NN-stem and
+///                                            math-NN-verdict for each. It needs CS_KEY_URL, and gets question 1 wrong on purpose.
 /// Captures whose names start with "store-" are the ones the store screenshots are made from.
+/// An account with a course titled "Algorithms and math" also has its first question answered, for the formulas.
 /// The test answers today's recall set when there is one, and puts the settings it changes back.
 /// It turns one course off for daily recall and back on, recalls one course on its own (one answer, then closes),
 /// starts one library course and one planned course, and deletes both before it ends.
@@ -65,6 +69,10 @@ final class WalkthroughTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["today-heading"].waitForExistence(timeout: 30), "Login did not reach Today")
         XCTAssertTrue(app.buttons["tab-today"].isSelected, "Today is not the selected tab")
         sleep(1)
+        if environment["CS_MATH_GALLERY"] != nil {
+            walkMathGallery()
+            return
+        }
         shot("today")
         if app.staticTexts["recall-question"].exists { shot("store-today") }
         // The streak chip opens the streak on a sheet, over whatever is on screen.
@@ -125,6 +133,9 @@ final class WalkthroughTests: XCTestCase {
             app.buttons["back"].tap()
         }
 
+        // A course with formulas, when the learner has the demo one: a question and its verdict.
+        walkMathQuestion()
+
         // Library: browse, search, filter by track.
         app.buttons["tab-library"].tap()
         XCTAssertTrue(app.textFields["library-search"].waitForExistence(timeout: 30))
@@ -171,7 +182,8 @@ final class WalkthroughTests: XCTestCase {
         settle(app.staticTexts["library-count"])
         shot("library-search")
 
-        // A library course: what it covers, then start it.
+        // A library course: what it covers, then start it. On a smaller iPhone its card starts below the fold.
+        XCTAssertTrue(scrollTo(app.buttons["library-card"].firstMatch), "The search found no course")
         app.buttons["library-card"].firstMatch.tap()
         let page = waitForAny([app.buttons["start-course"], app.buttons["library-continue"]], timeout: 30)
         XCTAssertNotNil(page, "The library course page did not open")
@@ -644,6 +656,113 @@ final class WalkthroughTests: XCTestCase {
         card.tap()
     }
 
+    // MARK: Math
+
+    private let mathCourse = "Algorithms and math"
+
+    /// Opens the learner's course with this title from the City tab. False when there is none.
+    private func openCourse(titled title: String) -> Bool {
+        app.buttons["tab-city"].tap()
+        XCTAssertTrue(app.buttons["build-course"].waitForExistence(timeout: 30), "The City tab did not open")
+        let card = app.buttons.matching(NSPredicate(format: "identifier == 'course-card' AND label CONTAINS %@", title)).firstMatch
+        // The cards load after the page does.
+        _ = app.buttons["course-card"].firstMatch.waitForExistence(timeout: 10)
+        scrollToTop()
+        guard scrollTo(card, tries: 16) else { return false }
+        card.tap()
+        XCTAssertTrue(app.staticTexts["course-title"].waitForExistence(timeout: 30), "The course did not open")
+        return true
+    }
+
+    /// Answers the first open question of the math demo course and keeps a picture of it and of its verdict.
+    /// Accounts without that course, which is every real one, skip this.
+    private func walkMathQuestion() {
+        guard openCourse(titled: mathCourse) else { return }
+        defer {
+            scrollToTop()
+            app.buttons["back"].tap()
+            XCTAssertTrue(app.buttons["build-course"].waitForExistence(timeout: 20))
+        }
+        guard app.buttons["check-answer"].waitForExistence(timeout: 60) else { return }
+        bring(app.staticTexts["question"], toY: 190)
+        sleep(1)
+        shot("math-question")
+        guard answerMath(wrong: false, patience: 120) else { return }
+        showMathVerdict()
+        shot("math-verdict")
+    }
+
+    /// The gallery: every question of the math demo course in order, each with its stem and its verdict.
+    private func walkMathGallery() {
+        XCTAssertTrue(openCourse(titled: mathCourse), "This account has no course titled \(mathCourse). Make demo data with --math.")
+        for number in 1...40 {
+            XCTAssertTrue(app.buttons["check-answer"].waitForExistence(timeout: 120), "Question \(number) never arrived")
+            let name = String(format: "math-%02d", number)
+            bring(app.staticTexts["question"], toY: 190)
+            sleep(1) // a diagram is drawn by a web view
+            shot("\(name)-stem", numbered: false)
+            // A short answer is graded by a model. After a minute its verdict is skipped, and the wait goes on only to move on.
+            if answerMath(wrong: number == 1, patience: 60) {
+                showMathVerdict()
+                shot("\(name)-verdict", numbered: false)
+            } else if !app.staticTexts["verdict"].waitForExistence(timeout: 180) {
+                return // not graded, so the course can't move on
+            }
+            // The round's last question: "Keep going" would ask the agent for a new round.
+            guard let label = eyebrowCount(), label.number < label.total else { return }
+            scrollTo(app.buttons["keep-going"])
+            app.buttons["keep-going"].tap()
+            XCTAssertTrue(waitForGone(app.buttons["keep-going"], timeout: 240), "The course did not move on")
+        }
+    }
+
+    /// "Question 3 of 22" from the line above the question.
+    private func eyebrowCount() -> (number: Int, total: Int)? {
+        let line = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", ".*(Question|Follow-up) [0-9]+ of [0-9]+")).firstMatch
+        guard line.exists else { return nil }
+        let numbers = line.label.components(separatedBy: " · ").last?.split(separator: " ").compactMap { Int($0) } ?? []
+        return numbers.count == 2 ? (numbers[0], numbers[1]) : nil
+    }
+
+    /// Answers the course question on screen, right when the answer key knows it, or wrong on request.
+    /// False when no verdict came within `patience` seconds.
+    private func answerMath(wrong: Bool, patience: TimeInterval) -> Bool {
+        let known = answerKey("/course", query: [URLQueryItem(name: "title", value: mathCourse)])
+        if app.buttons["option-0"].exists {
+            var option = app.buttons["option-0"]
+            if let known, known.kind == "mcq", let index = known.index {
+                let count = (0..<6).filter { app.buttons["option-\($0)"].exists }.count
+                let pick = app.buttons["option-\(wrong ? (index + 1) % max(count, 1) : index)"]
+                if pick.exists { option = pick }
+            }
+            scrollTo(option)
+            // On the formula itself, not beside it: a formula must not take the tap from its option.
+            option.coordinate(withNormalizedOffset: CGVector(dx: 0.22, dy: 0.5)).tap()
+        } else {
+            let answer = app.textViews["short-answer"]
+            XCTAssertTrue(answer.waitForExistence(timeout: 10))
+            scrollTo(answer)
+            answer.tap()
+            var text = "One is an upper bound on how fast the running time grows and the other is a lower bound."
+            if let known, known.kind == "short", let reference = known.answer, !reference.isEmpty { text = wrong ? "I don't know this one yet." : typed(reference) }
+            answer.typeText(text)
+            dismissKeyboard()
+        }
+        scrollTo(app.buttons["check-answer"])
+        app.buttons["check-answer"].tap()
+        return app.staticTexts["verdict"].waitForExistence(timeout: patience)
+    }
+
+    /// Scrolls so the marked options and the verdict are both in view, or the whole verdict when they don't fit together.
+    private func showMathVerdict() {
+        sleep(1) // the verdict scrolls into view, and its drawing loads
+        let window = app.windows.firstMatch.frame
+        let end = app.buttons["keep-going"]
+        if app.buttons["option-0"].exists { bring(app.buttons["option-0"], toY: 130, within: 8) }
+        if !(end.exists && end.frame.maxY < window.maxY - 100) { bring(app.staticTexts["verdict"], toY: 130, within: 8) }
+        sleep(1)
+    }
+
     // MARK: You
 
     /// The courses daily recall draws from: one switch per course. Turns one off and back on, so all end as they were.
@@ -737,9 +856,12 @@ final class WalkthroughTests: XCTestCase {
         return found
     }
 
-    /// A reference answer as one line a keyboard can type.
+    /// A reference answer as one line a keyboard can type, with its math as a learner would type it: no LaTeX marks.
     private func typed(_ reference: String) -> String {
-        String(reference.replacingOccurrences(of: "\n", with: " ").prefix(600))
+        let plain = reference.replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: #"\\[()\[\]]"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: "\\", with: "")
+        return String(plain.prefix(600))
     }
 
     // MARK: Helpers
@@ -783,10 +905,11 @@ final class WalkthroughTests: XCTestCase {
         XCTAssertTrue(app.buttons["build-course"].waitForExistence(timeout: 30), "Deleting did not return to the home screen")
     }
 
-    private func shot(_ name: String) {
-        counter += 1
+    /// Saves a screenshot. Names are numbered in the order they were taken, unless the name carries its own number.
+    private func shot(_ name: String, numbered: Bool = true) {
+        if numbered { counter += 1 }
         let screenshot = XCUIScreen.main.screenshot()
-        let title = String(format: "%02d-%@", counter, name)
+        let title = numbered ? String(format: "%02d-%@", counter, name) : name
         let attachment = XCTAttachment(screenshot: screenshot)
         attachment.name = title
         attachment.lifetime = .keepAlways
@@ -822,9 +945,10 @@ final class WalkthroughTests: XCTestCase {
             if element.exists, !element.frame.minY.isFinite || element.frame.minY <= 150 {
                 app.swipeDown(velocity: .slow)
             } else {
-                // Drag in the page's right gutter, so the drag never lands on a control.
-                let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.985, dy: 0.7))
-                from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.985, dy: 0.4)))
+                // Drag in the page's left gutter, so the drag never lands on a control. In the right one it can take hold of
+                // the scroll indicator, which throws the page back to the top.
+                let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.7))
+                from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.4)))
             }
             if visible() { return true }
         }

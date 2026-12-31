@@ -71,6 +71,7 @@ import app.coursesmash.android.ui.TextArea
 import app.coursesmash.android.ui.Theme
 import app.coursesmash.android.ui.TypeStyle
 import app.coursesmash.android.ui.inset
+import app.coursesmash.android.ui.isFormula
 import app.coursesmash.android.ui.panel
 import app.coursesmash.android.ui.percent
 import app.coursesmash.android.ui.plain
@@ -251,7 +252,8 @@ fun OptionRow(index: Int, text: String, state: OptionState, tag: String = "optio
             }
             .padding(horizontal = if (small) 14.dp else 20.dp, vertical = if (small) 12.dp else 16.dp),
         horizontalArrangement = Arrangement.spacedBy(if (small) 12.dp else 14.dp),
-        verticalAlignment = if (small) Alignment.CenterVertically else Alignment.Top,
+        // An option that is only a formula is centred on its letter, however tall it is.
+        verticalAlignment = if (small || isFormula(text)) Alignment.CenterVertically else Alignment.Top,
     ) {
         Box(Modifier.size(28.dp).background(if (onColour || onInk) Theme.Ink else Theme.Surface, RoundedCornerShape(9.dp)), contentAlignment = Alignment.Center) {
             T("ABCD".getOrElse(index) { 'D' }.toString(), TypeStyle(15, FontWeight.SemiBold), color = Theme.Paper)
@@ -291,6 +293,8 @@ fun VerdictBlock(result: AnswerResult, isChoice: Boolean, grader: String?, note:
         ) {
             T(title, TypeStyle.TitleLarge, Modifier.padding(bottom = 10.dp).testTag(tag), heading = true)
             RichText(result.feedback, TypeStyle.Body)
+            // The drawing that explains the answer sits on the same paper card as a question's diagram.
+            result.figure?.let { FigureView(it, result.figureAlt ?: "Diagram for this answer", Modifier.padding(top = 14.dp), tag = "verdict-figure") }
             val reference = result.reference
             if (result.verdict != "correct" && !isChoice && reference != null) {
                 RichText(reference, TypeStyle.Small, Modifier.padding(top = 14.dp).fillMaxWidth().background(Theme.Ink, RoundedCornerShape(18.dp)).padding(horizontal = 18.dp, vertical = 14.dp), color = Theme.Paper)

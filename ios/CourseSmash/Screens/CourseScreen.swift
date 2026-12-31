@@ -244,7 +244,8 @@ struct OptionRow: View {
 
     var body: some View {
         Button(action: choose) {
-            HStack(alignment: .top, spacing: compact ? 12 : 14) {
+            // The letter sits on the first line's baseline, or level with the middle of an option that is only a formula.
+            HStack(alignment: RichText.isFormula(text) ? .center : .firstTextBaseline, spacing: compact ? 12 : 14) {
                 Text(String(Array("ABCD")[min(index, 3)]))
                     .font(.custom(InterTight.semibold.rawValue, size: compact ? 13 : 15))
                     .foregroundStyle(Theme.paper)
@@ -252,7 +253,6 @@ struct OptionRow: View {
                     .background(onColour || onInk ? Theme.ink : Theme.surface, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     .accessibilityHidden(true)
                 RichText(text, style: compact ? .small : .body).multilineTextAlignment(.leading)
-                    .padding(.top, compact ? 2 : 0)
             }
             .padding(.horizontal, compact ? 14 : 20).padding(.vertical, compact ? 12 : 16)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -312,6 +312,9 @@ struct VerdictBlock: View {
         VStack(alignment: .leading, spacing: 0) {
             Text(title).type(.titleLarge).padding(.bottom, 10).accessibilityAddTraits(.isHeader).accessibilityIdentifier("verdict")
             RichText(result.feedback)
+            if let figure = result.figure {
+                FigureView(svg: figure, alt: result.figureAlt, label: "Diagram that explains the answer", identifier: "verdict-figure").padding(.top, 14)
+            }
             if result.verdict != "correct", !isChoice, let reference = result.reference {
                 RichText(reference, style: .small)
                     .foregroundStyle(Theme.paper)
