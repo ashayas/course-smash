@@ -448,7 +448,7 @@ export function normalizeTexts(texts: string[], debug = false): string[] {
   if (texts.some((text) => text.length > LONGEST)) return texts;
   const sources = texts.map((text) => eachPlain(text, repairEscapes, LITERAL));
   // Where ^ is an operator of a language, 2^3 is 1 and not 8, in a prompt that asks about it and in its options.
-  const xor = XOR.test(sources[0] ?? "") && /[\w)]\s?\^\s?[\w(]/.test(sources[0]!.replace(COST, ""));
+  const xor = XOR.test(sources[0] ?? "") && sources[0]!.replace(COST, "").includes("^");
   const code = sources.map((text) => isCode(text) || (xor && !/\\[A-Za-z(\[]/.test(text)));
   let current = sources.map((text, i) => {
     if (code[i]) return text;

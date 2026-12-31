@@ -295,7 +295,7 @@ test("a cost or a variable is still math in a prompt that names a language", () 
 });
 
 test("^ stays as typed where it is a language's XOR", () => {
-  for (const text of ["In Python, what is 2^3?", "What does a^b give in C?", "Python: What does 2^3 evaluate to?", "Using Python, evaluate 2^3.", "What does Python print for 2^3?", "C: what is a^b?", "Using Go, evaluate 2^3.", "What does this Java expression give: (a+1)^2?", "The bitwise XOR of x and y is x^y."]) assert.equal(normalizeMath(text), text);
+  for (const text of ["In Python, what is 2^3?", "What does a^b give in C?", "In Python, what is 2^-3?", "In Python, what is 2^~3?", "In Python, what does x ^= 3 do to x?", "In Python, what is a[0]^b[0]?", "Python: What does 2^3 evaluate to?", "Using Python, evaluate 2^3.", "What does Python print for 2^3?", "C: what is a^b?", "Using Go, evaluate 2^3.", "What does this Java expression give: (a+1)^2?", "The bitwise XOR of x and y is x^y."]) assert.equal(normalizeMath(text), text);
   assert.deepEqual(normalizeQuestion({ prompt: "What is 2^3 in Python?", options: ["2^3 is 8", "1"] }).options, ["2^3 is 8", "1"]);
 });
 
