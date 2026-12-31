@@ -1162,7 +1162,8 @@ function drawCurricula(data, token, id, draft = { picked: new Set(), name: "", d
       await api("/api/settings", { method: "PUT", body: JSON.stringify({ recall_source: sourceId }) });
       const fresh = await api("/api/curricula");
       if (token !== renderToken) return;
-      if (draft.saved) draft.saved.daily = fresh.source.id === draft.id;
+      // The choice just made is the newest one, so the box in the picker follows it and a retry can't undo it.
+      if (draft.saved) draft.daily = draft.saved.daily = fresh.source.id === draft.id;
       drawCurricula(fresh, token, null, draft);
       app.querySelector(`[data-key="${CSS.escape(sourceId ?? "all")}"]`)?.focus();
       live.textContent = `Daily recall draws from ${fresh.source.label}.`;
