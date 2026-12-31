@@ -1239,14 +1239,14 @@ function curriculumPicker(data, token, editing, all, draft) {
   };
   // Kept after the first save, so trying again after an error changes that curriculum instead of adding another.
   let savedId = editing?.id ?? null;
-  let savedDaily = Boolean(editing?.daily);
+  const picks = () => ({ name: name.value, course_ids: [...picked].sort(), daily: daily.checked });
+  let saved = { name: editing?.name ?? "", course_ids: [...(editing?.course_ids ?? [])].sort(), daily: Boolean(editing?.daily) };
   const store = async () => {
-    const use = daily.checked;
-    const { id } = await api(savedId ? `/api/curricula/${savedId}` : "/api/curricula", {
-      method: savedId ? "PUT" : "POST", // Sent only when changed, so saving here can't undo a choice made in another tab.
-      body: JSON.stringify({ name: name.value, course_ids: [...picked], ...(use === savedDaily ? {} : { daily: use }) }),
-    });
-    savedDaily = use;
+    const now = picks();
+    // A change sends only what changed, so saving here can't undo something changed in another tab or on another device.
+    const change = savedId ? Object.fromEntries(Object.entries(now).filter(([k, v]) => String(v) !== String(saved[k]))) : now;
+    const { id } = await api(savedId ? `/api/curricula/${savedId}` : "/api/curricula", { method: savedId ? "PUT" : "POST", body: JSON.stringify(change) });
+    saved = now;
     return (savedId = id);
   };
   const save = act("Save", editing ? "" : "button-ink", async () => {

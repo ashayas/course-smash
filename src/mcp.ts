@@ -273,7 +273,7 @@ export function createMcpServer(env: Env, owner: string | null): McpServer {
     "more_recall_questions",
     {
       description: "Add up to 5 more questions once a recall set is done, if more_available is true and the learner wants to keep going. Returns the next question.",
-      inputSchema: { session_id: z.string().optional().describe("session_id of a start_recall_session session, to add to that one. Leave out to add to today's set.") },
+      inputSchema: { session_id: z.string().min(1).optional().describe("session_id of a start_recall_session session, to add to that one. Leave out to add to today's set.") },
     },
     async ({ session_id }) => attempt(async () => stateForModel(await moreRecall(env, owner, undefined, undefined, session_id ?? null))),
   );

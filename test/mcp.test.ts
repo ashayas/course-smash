@@ -248,6 +248,7 @@ test("more questions after the set, and one course on its own", async () => {
 
   assert.match(await refuse("start_recall_session", { course_id: "nope" }), /Course not found/);
   assert.match(await refuse("more_recall_questions", { session_id: "nope" }), /doesn't exist/);
+  await refuse("more_recall_questions", { session_id: "" }); // Not a request for today's set.
 });
 
 test("settings are read and changed, and a bad change saves nothing", async () => {
