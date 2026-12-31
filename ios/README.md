@@ -5,7 +5,7 @@ The native iPhone app. It is a SwiftUI port of the web app in `public/`, screen 
 | | |
 |---|---|
 | Bundle ID | `app.coursesmash.ios` |
-| Version | `1.3.0`, build `5` (`MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml`) |
+| Version | `1.4.0`, build `7` (`MARKETING_VERSION` and `CURRENT_PROJECT_VERSION` in `project.yml`) |
 | Runs on | iPhone, iOS 17 or later, portrait |
 | Server | `https://coursesmash.app` (`CSAPIBaseURL` in `project.yml`) |
 | Dependencies | [SwiftMath](https://github.com/mgriebling/SwiftMath) 1.7.3, for formulas |
@@ -37,7 +37,7 @@ To run against a local Worker, start `npm run dev` in the repo root and set `CS_
 | `CourseSmash/Art` | `CityEngine` runs the web app's `public/city.js`; `SVG.swift` and `SVGView.swift` draw what it returns |
 | `CourseSmash/Design` | The design kit from `DESIGN.md`: colours, type, buttons, cards |
 | `CourseSmash/Text` | Formulas and markdown markers in model text, and question diagrams |
-| `CourseSmash/Screens` | Login, home, library, course and questions, building picker, stats |
+| `CourseSmash/Screens` | Today and recall, curricula, login, home, library, course and questions, building picker, you, stats |
 | `CourseSmashUITests` | A walkthrough of every flow, which also takes the screenshots |
 
 **The city art is shared with the web app.** `public/city.js` is bundled into the app as it is and run in JavaScriptCore. The SVG it returns is drawn natively, with the same looping motion as `public/styles.css`. A new building on the web shows up in the app on the next build. If `city.js` starts using an SVG element, attribute or animation class that `Art/SVG.swift` does not read, add it there.
@@ -162,7 +162,7 @@ Or open the archive in Xcode's Organizer and choose Distribute App.
 
 ## Screenshots and the walkthrough test
 
-`CourseSmashUITests` logs in, walks every flow against a real Worker and saves a screenshot of each screen: Today and daily recall, the four tabs, a library course, the building picker, You, stats and logging out. It answers today's recall set when there is one, so that set is used up for the day. It puts the settings it changes back, starts one library course and one planned course, and deletes both before it ends.
+`CourseSmashUITests` logs in, walks every flow against a real Worker and saves a screenshot of each screen: Today and daily recall, the four tabs, a library course, the building picker, You, stats and logging out. It answers today's recall set when there is one, so that set is used up for the day. It puts the settings it changes back, makes a curriculum and deletes it again, starts one library course and one planned course, and deletes both before it ends.
 
 ```sh
 CS_USER=<username> CS_PW=<password> ios/scripts/walkthrough.sh ios/build/walkthrough

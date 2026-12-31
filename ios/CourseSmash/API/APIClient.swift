@@ -4,6 +4,8 @@ import Foundation
 struct APIError: LocalizedError, Equatable {
     let message: String
     var status: Int = 0
+    /// The course to carry on with, when recall can't start because nothing in the picked courses has been passed.
+    var next: NextCourse?
     var errorDescription: String? { message }
 
     static let generic = APIError(message: "Something went wrong. Try again.")
@@ -80,8 +82,8 @@ final class APIClient: @unchecked Sendable {
         // Advancing a course reports its outcome in the body even when the status is an error.
         let lenient = path.hasSuffix("/advance")
         guard (200..<300).contains(status) || lenient else {
-            let message = (try? decoder.decode(ErrorBody.self, from: data))?.error
-            throw APIError(message: message ?? APIError.generic.message, status: status)
+            let body = try? decoder.decode(ErrorBody.self, from: data)
+            throw APIError(message: body?.error ?? APIError.generic.message, status: status, next: body?.next)
         }
         do {
             return try decoder.decode(T.self, from: data)
@@ -91,5 +93,5 @@ final class APIClient: @unchecked Sendable {
         }
     }
 
-    private struct ErrorBody: Decodable { let error: String? }
+    private struct ErrorBody: Decodable { let error: String?; let next: NextCourse? }
 }

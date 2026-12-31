@@ -2,24 +2,33 @@ import SwiftUI
 
 /// Today: the streak, today's recall set and the session that answers it.
 /// One of these lives for the whole sign-in, so every tab shows the same streak.
-/// It also runs a "Recall this course" session, started from a course's page, on the same session screen.
+/// It also runs a session over one course or a curriculum, on the same session screen.
 @MainActor
 @Observable
 final class TodayModel {
     enum Stage { case question, result, done }
+    /// Where a session that isn't today's was started, which is where it closes to.
+    enum Origin { case course, curricula }
+    enum StartOutcome {
+        case opened
+        /// The learner has left the screen it was started from, so nothing opens.
+        case dropped
+        case failed(APIError)
+    }
 
     private let api: APIClient
     private(set) var today: Today?
     private(set) var loadError: String?
 
     /// A session covers the whole screen. It starts when the first answer is sent from Today, with "5 more recall",
-    /// or with "Recall" on a course.
+    /// or with "Recall" on a course or a curriculum.
     private(set) var inSession = false
-    /// The set of a "Recall this course" session while one is on screen. Today's own set stays in `today`.
-    private(set) var courseRecall: Recall?
-    /// The streak from the last response, for a course session started before Today has loaded.
+    /// The set of a session over a course or a curriculum while one is on screen. Today's own set stays in `today`.
+    private(set) var sideRecall: Recall?
+    private(set) var origin: Origin = .course
+    /// The streak from the last response, for such a session started before Today has loaded.
     private var latestStreak: Streak?
-    /// Goes up whenever a session closes or a course session starts. A request sent in an earlier generation
+    /// Goes up whenever a session closes or one over a course or a curriculum starts. A request sent in an earlier generation
     /// is answered too late to change what is on screen, so its response is dropped.
     private var generation = 0
     private(set) var stage: Stage = .question
@@ -29,6 +38,8 @@ final class TodayModel {
     private(set) var checking = false
     /// Skipping, adding questions, or bringing recall back for the day.
     private(set) var working = false
+    /// A session has been asked for and hasn't opened yet.
+    private var starting = false
     private(set) var error: String?
     var selected: Int?
     var shortAnswer = ""
@@ -38,10 +49,10 @@ final class TodayModel {
     }
 
     var streak: Streak? { today?.streak ?? latestStreak }
-    /// The set the session is answering: a course's, or today's.
-    var recall: Recall? { courseRecall ?? today?.recall }
-    /// True while the session is a "Recall this course" one, which closes back to the course it came from.
-    var inCourseSession: Bool { courseRecall != nil }
+    /// The set the session is answering: a course's or a curriculum's, or today's.
+    var recall: Recall? { sideRecall ?? today?.recall }
+    /// True while the session isn't today's. It closes back to where it was started, its `origin`.
+    var inSideSession: Bool { sideRecall != nil }
 
     /// True once the learner has picked an option or written something, which is when "Check" shows.
     var canCheck: Bool {
@@ -53,10 +64,11 @@ final class TodayModel {
         generation += 1
         checking = false
         working = false
+        starting = false
         today = nil
         loadError = nil
         inSession = false
-        courseRecall = nil
+        sideRecall = nil
         latestStreak = nil
         stage = .question
         question = nil
@@ -123,10 +135,10 @@ final class TodayModel {
     }
 
     /// "5 more questions" and "5 more recall": adds to the set and carries on in the session,
-    /// opening one when the button was on Today. A course session sends its id, so the questions come from that course.
+    /// opening one when the button was on Today. A session over a course or a curriculum sends its id, so the questions come from there.
     func more() {
         struct Body: Encodable { let session: String }
-        let session = courseRecall?.session
+        let session = sideRecall?.session
         act("/api/recall/more", body: session.map { Body(session: $0) }) {
             if self.recall?.question != nil { self.inSession = true }
             self.advance()
@@ -142,15 +154,26 @@ final class TodayModel {
     /// "Recall" on a course or its library page: starts a session on that course, or carries on with today's open one,
     /// and opens it over the whole screen. Returns the reason when there is nothing to ask, for the page to show.
     func startCourse(_ id: String) async -> String? {
-        guard !working, !checking else { return nil }
+        if case let .failed(error) = await start("/api/courses/\(id)/recall", body: nil, origin: .course) { return error.message }
+        return nil
+    }
+
+    /// Asks for a session and opens it over the whole screen, unless the learner leaves first (`abandonStart`).
+    func start(_ path: String, body: RecallTarget?, origin: Origin) async -> StartOutcome {
+        guard !working, !checking else { return .dropped }
         generation += 1
         let sent = generation
         working = true
-        defer { if sent == generation { working = false } }
+        starting = true
+        defer { if sent == generation { working = false; starting = false } }
         do {
-            let state: RecallState = try await api.send("POST", "/api/courses/\(id)/recall")
-            guard sent == generation else { lateResponse(); return nil }
-            courseRecall = state.recall
+            let state: RecallState
+            if let body { state = try await api.send("POST", path, body: body) } else { state = try await api.send("POST", path) }
+            guard sent == generation else { lateResponse(); return .dropped }
+            // Open now, so what the caller does to the path next doesn't count as leaving.
+            starting = false
+            self.origin = origin
+            sideRecall = state.recall
             latestStreak = state.streak
             today?.streak = state.streak
             answer = nil
@@ -163,21 +186,30 @@ final class TodayModel {
                 stage = .done
             }
             inSession = true
-            return nil
+            return .opened
         } catch is CancellationError {
-            return nil
+            return .dropped
         } catch {
-            return message(of: error)
+            guard sent == generation else { return .dropped }
+            return .failed(error as? APIError ?? .generic)
         }
     }
 
-    /// Back to Today, or to the course a course session was started from. Answers so far are kept.
+    /// The learner went to another screen. A session still on its way there doesn't open over it.
+    func abandonStart() {
+        guard starting else { return }
+        generation += 1
+        starting = false
+        working = false
+    }
+
+    /// Back to Today, or to where the session was started from. Answers so far are kept.
     func close() {
         // Anything still on its way belongs to the session being closed.
         generation += 1
         checking = false
         working = false
-        courseRecall = nil
+        sideRecall = nil
         inSession = false
         answer = nil
         error = nil
@@ -211,17 +243,17 @@ final class TodayModel {
     private func apply(_ streak: Streak, _ recall: Recall) {
         today?.streak = streak
         latestStreak = streak
-        // A course session's answers come back with that session's set, which only matters while it is open.
+        // A side session's answers come back with that session's set, which only matters while it is open.
         // Today's set is read again when it closes.
-        if inCourseSession {
-            courseRecall = recall
-        } else if !recall.isCourseSession {
+        if inSideSession {
+            sideRecall = recall
+        } else if recall.isDay {
             today?.recall = recall
         }
     }
 
     /// A response to a session that has since closed. What it changed on the Worker is read again rather than shown,
-    /// so a course session's question never lands on Today's card.
+    /// so another session's question never lands on Today's card.
     private func lateResponse() {
         Task { await load() }
     }

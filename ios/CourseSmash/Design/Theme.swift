@@ -163,9 +163,10 @@ struct LinkButtonStyle: ButtonStyle {
     }
 }
 
-/// A pill chip on ink, or yellow when it is the selected one.
+/// A pill chip on ink, or yellow when it is the selected one. In an ink row, `fill` is the surface colour.
 struct ChipButtonStyle: ButtonStyle {
     var on = false
+    var fill = Theme.ink
     var minHeight: CGFloat = 44
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -177,7 +178,7 @@ struct ChipButtonStyle: ButtonStyle {
             .padding(.vertical, 8)
             .frame(minHeight: minHeight)
             .foregroundStyle(on ? Theme.ink : Theme.paper)
-            .background(on ? Theme.yellow : Theme.ink, in: Capsule())
+            .background(on ? Theme.yellow : fill, in: Capsule())
             .offset(y: configuration.isPressed && !reduceMotion ? -2 : 0)
             .animation(reduceMotion ? nil : Theme.spring, value: configuration.isPressed)
     }

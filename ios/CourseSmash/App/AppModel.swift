@@ -19,6 +19,10 @@ enum Route: Hashable {
     case course(String)
     case libraryCourse(String)
     case stats
+    /// What recall draws from, and the tree to pick courses from.
+    case curricula
+    /// Editing one curriculum, or "All your courses" (`CurriculaList.allKey`).
+    case curriculum(String)
 }
 
 @MainActor
@@ -30,12 +34,16 @@ final class AppModel {
     /// Today's recall, the streak and the recall session. Shared, so every tab shows the same streak.
     let today: TodayModel
 
-    var tab: AppTab = .today
-    var path: [Route] = []
+    /// The curricula and the courses being picked. Shared, so a pick isn't lost when its screen goes away.
+    let curricula: CurriculaModel
+
+    var tab: AppTab = .today { didSet { if tab != oldValue { moved() } } }
+    var path: [Route] = [] { didSet { if path != oldValue { moved() } } }
+    /// Goes up whenever the learner goes to another screen. Something slow compares it with the value it started
+    /// from, so it never pulls them back to a screen they have left.
+    private(set) var place = 0
     /// The track the library opens on, as `#/library?track=` does on the web.
     var libraryTrack = ""
-    /// Set by "Choose courses" on Today: You scrolls to the courses in daily recall once it has loaded.
-    var focusRecallCourses = false
 
     private var config: AppConfig?
     private var catalog: Catalog?
@@ -43,6 +51,7 @@ final class AppModel {
     init() {
         api = APIClient(baseURL: AppModel.baseURL)
         today = TodayModel(api: api)
+        curricula = CurriculaModel(api: api)
         session = SessionStore(storage: KeychainSessionStorage(), service: WorkerAuthService(api: api))
         api.token = { [weak self] in self?.session.token }
         api.onUnauthorized = { [weak self] in self?.signOut() }
@@ -73,6 +82,26 @@ final class AppModel {
         tab = .today
         catalog = nil
         today.reset()
+        curricula.reset()
+    }
+
+    private func moved() {
+        place += 1
+        today.abandonStart()
+    }
+
+    /// Starts a recall session on a curriculum, on picked courses, or carries on with an unfinished one. It closes to
+    /// the curricula, wherever it was started. Returns the error when there is nothing to ask, and nil when the session
+    /// opened or the learner has gone somewhere else since `place`.
+    func openRecall(_ target: RecallTarget, from place: Int) async -> APIError? {
+        guard place == self.place else { return nil }
+        switch await today.start("/api/recall/session", body: target, origin: .curricula) {
+        case .opened:
+            if path.last != .curricula { path.append(.curricula) }
+            return nil
+        case .dropped: return nil
+        case let .failed(error): return error
+        }
     }
 
     /// Starter ideas and the building picker's choices. Fetched once.

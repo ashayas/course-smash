@@ -4,6 +4,8 @@ import SwiftUI
 struct TodayView: View {
     @Environment(AppModel.self) private var app
     @FocusState private var answerFocused: Bool
+    @State private var resuming = false
+    @State private var resumeError: APIError?
 
     var body: some View {
         let model = app.today
@@ -39,10 +41,54 @@ struct TodayView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// What daily recall draws from. It opens the curricula. A server older than them sends no source, so there is no card.
+    @ViewBuilder
+    private func sourceCard(_ today: Today) -> some View {
+        if let source = today.recall.source {
+            Button {
+                answerFocused = false
+                app.open(.curricula)
+            } label: {
+                HStack(spacing: 16) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Recalling from").type(.sub).foregroundStyle(Theme.muted)
+                        Text(RichText.plain(source.label)).type(.subMedium).foregroundStyle(Theme.paper)
+                    }
+                    .multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                    Text("Change").type(.sub).underline().foregroundStyle(Theme.paper).fixedSize()
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .panel(radius: Theme.insetRadius)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(LiftButtonStyle(lift: 2))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Recalling from \(RichText.plain(source.label)). Change")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("recall-source")
+        }
+    }
+
+    private func carryOn(_ unfinished: UnfinishedRecall) {
+        guard !resuming else { return }
+        resuming = true
+        resumeError = nil
+        let place = app.place
+        Task {
+            resumeError = await app.openRecall(RecallTarget(session: unfinished.session), from: place)
+            if let resumeError { UIAccessibility.post(notification: .announcement, argument: resumeError.message) }
+            resuming = false
+        }
+    }
+
     /// Recall is waiting: the next question is live on its card.
     @ViewBuilder
     private func ready(_ today: Today, _ model: TodayModel) -> some View {
         head("Daily recall", today.recall.lead)
+        sourceCard(today)
         if let question = model.question {
             VStack(alignment: .leading, spacing: 14) {
                 RecallQuestionView(question: question, model: model, answerFocused: $answerFocused)
@@ -85,6 +131,7 @@ struct TodayView: View {
     @ViewBuilder
     private func rest(_ today: Today, _ model: TodayModel) -> some View {
         head("Today", [today.recall.lead, today.streak.restLabel.map { "\($0)." }].compactMap { $0 }.joined(separator: " "))
+        sourceCard(today)
         if today.recall.status == "skipped" {
             Button("Do it anyway") { model.skipDay(false) }
                 .buttonStyle(LinkButtonStyle())
@@ -93,13 +140,65 @@ struct TodayView: View {
                 .accessibilityIdentifier("do-it-anyway")
         }
         if let error = model.error { ErrorText(message: error) }
+        let more = today.recall.status == "done" && today.recall.moreAvailable
         WeekStrip(week: today.streak.week, today: today.streak.day)
         if let resume = today.resume {
             ContinueCard(resume: resume, open: { app.open(.course(resume.course.id)) },
-                         more: today.recall.status == "done" && today.recall.moreAvailable ? { model.more() } : nil, working: model.working)
+                         more: more ? { model.more() } : nil, working: model.working)
+        } else if more {
+            // Every course is complete, so there is only recall to carry on with.
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Want more today?").type(.cardTitle).accessibilityAddTraits(.isHeader)
+                Text("Your courses still have ideas to recall.").type(.sub).foregroundStyle(Theme.muted)
+                Button("5 more recall") { model.more() }
+                    .buttonStyle(PillButtonStyle(kind: .ink, fullWidth: true))
+                    .disabled(model.working)
+                    .accessibilityIdentifier("more-recall")
+            }
+            .card(padding: 18)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("want-more")
         }
         if let next = today.upNext {
             UpNextCard(next: next) { app.open(.libraryCourse(next.course.id)) }
+        }
+        if today.recall.off == true { offCard(today) }
+        startCard(today)
+    }
+
+    /// Every course is taken out of the source, so daily recall has nothing to draw from.
+    private func offCard(_ today: Today) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Daily recall is off").type(.cardTitle).accessibilityAddTraits(.isHeader)
+            Text(today.recall.lead).type(.sub).foregroundStyle(Theme.muted)
+            if today.recall.source != nil {
+                Button("Choose courses") { app.open(.curricula) }
+                    .buttonStyle(PillButtonStyle(fullWidth: true))
+                    .accessibilityIdentifier("choose-courses")
+            }
+        }
+        .card(padding: 18)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("recall-off")
+    }
+
+    /// Where the next course comes from, when there is none to continue and no recall left open.
+    @ViewBuilder
+    private func startCard(_ today: Today) -> some View {
+        if today.resume == nil, today.unfinished == nil {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(today.recall.status == "empty" ? "Start your first course" : "Start another course").type(.cardTitle)
+                    .accessibilityAddTraits(.isHeader).accessibilityIdentifier("start-course-title")
+                Text("Say what you want to learn, or pick a ready-made course. Questions you get right come back here a few days later.")
+                    .type(.sub).foregroundStyle(Theme.muted)
+                Button("Plan a course") { app.show(.city) }
+                    .buttonStyle(PillButtonStyle(fullWidth: true))
+                    .accessibilityIdentifier("plan-a-course")
+                Button("Browse the library") { app.show(.library) }
+                    .buttonStyle(PillButtonStyle(kind: .ink, fullWidth: true))
+                    .accessibilityIdentifier("today-browse-library")
+            }
+            .card(padding: 18)
         }
     }
 
@@ -108,6 +207,7 @@ struct TodayView: View {
     private func empty(_ today: Today) -> some View {
         let off = today.recall.off == true
         head("Today", today.streak.label)
+        if today.resume != nil || today.unfinished != nil { sourceCard(today) }
         WeekStrip(week: today.streak.week, today: today.streak.day)
         if let resume = today.resume {
             ContinueCard(resume: resume, open: { app.open(.course(resume.course.id)) }, progress: today.streak.today)
@@ -116,42 +216,29 @@ struct TodayView: View {
             }
         }
         if off {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Daily recall is off").type(.cardTitle).accessibilityAddTraits(.isHeader)
-                Text(today.recall.lead).type(.sub).foregroundStyle(Theme.muted)
-                Button("Choose courses") {
-                    app.focusRecallCourses = true
-                    app.show(.you)
-                }
-                .buttonStyle(PillButtonStyle(fullWidth: true))
-                .accessibilityIdentifier("choose-courses")
-            }
-            .card(padding: 18)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("recall-off")
-        } else if today.resume != nil {
+            offCard(today)
+        } else if today.resume != nil || today.unfinished != nil {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Recall starts soon").type(.cardTitle).accessibilityAddTraits(.isHeader)
+                Text(today.unfinished == nil ? "Recall starts soon" : "Recall in progress").type(.cardTitle).accessibilityAddTraits(.isHeader)
                 Text(today.recall.lead).type(.sub).foregroundStyle(Theme.muted)
+                if let unfinished = today.unfinished {
+                    Button(resuming ? "Opening..." : "Carry on") { carryOn(unfinished) }
+                        .buttonStyle(PillButtonStyle(fullWidth: true))
+                        .disabled(resuming)
+                        .padding(.top, 6)
+                        .accessibilityIdentifier("today-carry-on")
+                    if let resumeError { ErrorText(message: resumeError.message).accessibilityIdentifier("carry-on-error") }
+                }
             }
             .card(padding: 18)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("recall-starts-soon")
-        } else {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Start your first course").type(.cardTitle).accessibilityAddTraits(.isHeader)
-                Text("Say what you want to learn, or pick a ready-made course. Questions you get right come back here a few days later.")
-                    .type(.sub).foregroundStyle(Theme.muted)
-                Button("Plan a course") { app.show(.city) }
-                    .buttonStyle(PillButtonStyle(fullWidth: true))
-                    .accessibilityIdentifier("plan-a-course")
-            }
-            .card(padding: 18)
-            ForEach(today.picks) { course in
-                Button { app.open(.libraryCourse(course.id)) } label: { LibraryCard(course: course) }
-                    .buttonStyle(LiftButtonStyle())
-                    .accessibilityIdentifier("pick-card")
-            }
+        }
+        startCard(today)
+        ForEach(today.picks) { course in
+            Button { app.open(.libraryCourse(course.id)) } label: { LibraryCard(course: course) }
+                .buttonStyle(LiftButtonStyle())
+                .accessibilityIdentifier("pick-card")
         }
     }
 }
