@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AnswerError, answerQuestion, deleteCourse } from "../src/agent";
 import { setRecallSkipped, getLearner } from "../src/days";
-import { NothingPassed, answerRecall, changeRecallSettings, curriculaView, moreRecall, recallSettings, removeCourse, removeCurriculum, saveCurriculum, startCourseRecall, startCurriculumRecall, today } from "../src/recall";
+import { NothingPassed, answerRecall, changeRecallSettings, curriculaView, moreRecall, recallSettings, removeCourse, removeCurriculum, skipRecall, saveCurriculum, startCourseRecall, startCurriculumRecall, today } from "../src/recall";
 import { DAY, ZONE, addBank, addCourse, makeEnv, one, rows } from "./world";
 
 type Row = { id: string; course_id: string; origin: string; status: string; session_id: string | null; correct_index: number | null; day: string };
@@ -449,7 +449,7 @@ test("a finished day stays finished when its course is deleted, and a late answe
   await removeCourse(other, null, "b", ZONE);
   const day = await today(other, null, ZONE);
   assert.deepEqual([day.recall.status, day.recall.lead], ["done", "Recall done for today."]);
-  // "5 more" opens it again, and then a change of source counts as on any open day.
+  assert.equal(day.recall.more_available, true);
   assert.equal((await moreRecall(other, null, ZONE)).recall.status, "ready");
 });
 
@@ -462,7 +462,65 @@ test("trying a curriculum already answered in full, and going back, keeps the re
   await answerRecall(env, null, one!.id, "0", ZONE);
   const total = (await setRows(env)).length;
   await saveCurriculum(env, null, null, { course_ids: ["a"], daily: true }, ZONE);
+  assert.match((await today(env, null, ZONE)).recall.lead, /^Nothing more to ask from Course a today/); // not "Recall done"
   await changeRecallSettings(env, null, { recall_source: null }, ZONE);
   const { recall } = await today(env, null, ZONE);
   assert.deepEqual([recall.status, recall.answered, recall.total], ["ready", 1, total]);
+});
+
+test("a day finished in another tab while the source changes stays finished", async () => {
+  const env = makeEnv();
+  await course(env, "a", 2);
+  await course(env, "b", 2);
+  const a = await saveCurriculum(env, null, null, { course_ids: ["a"], daily: true }, ZONE);
+  await today(env, null, ZONE);
+  const both = await saveCurriculum(env, null, null, { course_ids: ["a", "b"] }, ZONE);
+  await saveCurriculum(env, null, null, { course_ids: ["b"], daily: true }, ZONE);
+  const last = (await today(env, null, ZONE)).recall.question!.id;
+  const next = (await answerRecall(env, null, last, "0", ZONE)).recall.question!.id;
+  // Just before the first question set aside comes back, the learner answers the last open one.
+  const { prepare } = env.DB;
+  let ran = false;
+  env.DB.prepare = ((sql: string) => {
+    const statement = prepare.call(env.DB, sql);
+    if (ran || !sql.startsWith("UPDATE OR IGNORE recall_questions")) return statement;
+    ran = true;
+    const { bind } = statement;
+    statement.bind = ((...values: unknown[]) => {
+      const bound = bind.call(statement, ...values);
+      const { run } = bound;
+      bound.run = (async () => { await answerRecall(env, null, next, "0", ZONE); return run.call(bound); }) as typeof bound.run;
+      return bound;
+    }) as typeof statement.bind;
+    return statement;
+  }) as typeof env.DB.prepare;
+  await changeRecallSettings(env, null, { recall_source: both.id }, ZONE);
+  assert.ok(ran);
+  assert.equal((await today(env, null, ZONE)).recall.status, "done");
+  await changeRecallSettings(env, null, { recall_source: a.id }, ZONE);
+  assert.equal((await today(env, null, ZONE)).recall.status, "done");
+});
+
+test("questions added to a finished day follow the source, whoever added them", async () => {
+  const env = await three();
+  await changeRecallSettings(env, null, { daily_goal: 5 }, ZONE);
+  const a = await saveCurriculum(env, null, null, { course_ids: ["a"], daily: true }, ZONE);
+  await finish(env);
+  assert.equal((await moreRecall(env, null, ZONE)).recall.status, "ready");
+  await saveCurriculum(env, null, null, { course_ids: ["b"], daily: true }, ZONE);
+  assert.ok(only((await setRows(env)).filter((r) => r.status === "set"), "b"));
+  assert.equal((await today(env, null, ZONE)).recall.status, "done");
+  assert.equal((await moreRecall(env, null, ZONE)).recall.source.id !== a.id, true);
+  assert.ok(only((await setRows(env)).filter((r) => r.status === "set"), "b"));
+});
+
+test("a last question answered on the course screen finishes the day, even if the course is deleted next", async () => {
+  const env = await three();
+  await today(env, null, ZONE);
+  await saveCurriculum(env, null, null, { course_ids: ["b"], daily: true }, ZONE);
+  const fresh = (await setRows(env)).find((r) => r.origin === "course")! as Row & { course_question_id: string };
+  for (const r of (await setRows(env)).filter((r) => r.status === "set" && r.id !== fresh.id)) await skipRecall(env, null, r.id, ZONE);
+  await answerQuestion(env, fresh.course_question_id, "0", null, ZONE);
+  await removeCourse(env, null, "b", ZONE);
+  assert.equal((await today(env, null, ZONE)).recall.status, "done");
 });
