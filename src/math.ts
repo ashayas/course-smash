@@ -448,7 +448,7 @@ export function normalizeTexts(texts: string[], debug = false): string[] {
   if (texts.some((text) => text.length > LONGEST)) return texts;
   const sources = texts.map((text) => eachPlain(text, repairEscapes, LITERAL));
   // Where ^ is an operator of a language, 2^3 is 1 and not 8, in a prompt that asks about it and in its options.
-  const xor = XOR.test(sources[0] ?? "") && /\w\s?\^\s?\w/.test(sources[0]!);
+  const xor = XOR.test(sources[0] ?? "") && /[\w)]\s?\^\s?[\w(]/.test(sources[0]!.replace(COST, ""));
   const code = sources.map((text) => isCode(text) || (xor && !/\\[A-Za-z(\[]/.test(text)));
   let current = sources.map((text, i) => {
     if (code[i]) return text;
@@ -499,7 +499,10 @@ const plainCommands = (tex: string) =>
 
 /** Lines of a program or a query typed without backticks: "int x = a^b;", "return x_i;", "SELECT a_b FROM t". */
 const CODE = /(?<!\\)\b(?:int|float|double|char|bool|const|unsigned|long)\s+\*?[A-Za-z_]\w*\s*(?:=|;|\[|\()[^;]*;|\breturn\s+(?=[\w ]*[_([\d+*/])[\w.()[\]+*/ -]{1,40};|;\s*(?:$|\n|\})|\bSELECT\s[\s\S]+?\sFROM\s|\bdef \w+\(|\b(?:for|while|if)\s*\([^)]*\)\s*(?:\{|return\b)/;
-const XOR = /\b(?:XOR|xor|[Bb]itwise|caret)\b|\b[Ii]n (?:Python|C|C\+\+|C#|Java|JavaScript|TypeScript|Go|Rust|Ruby|PHP|Swift|Kotlin)(?![\w'])/;
+/** Names that are only ever languages count anywhere in a prompt; C, Go and the like, which are also variables or words, only as "in C", "using Go" or "C:". */
+const XOR = /\b(?:XOR|xor|[Bb]itwise|caret)\b|\b(?:Python ?\d?|Java|JavaScript|TypeScript|PHP|Kotlin|Golang)\b|\bC(?:\+\+|#)|\b(?:[Ii]n|[Uu]sing|[Ww]ith) (?:C|Go|Rust|Ruby|Swift)(?![\w'])(?!\s*[=^+*/<>-])|^\s*(?:C|Go|Rust|Ruby|Swift)(?:\s*:|\s+(?:code|program|expression)\b)/;
+/** A cost, O(n^2), is math in any language. */
+const COST = /(?<![A-Za-z])[OΘΩ]\((?:[^()]|\([^()]*\))*\)/g;
 const isCode = (text: string) => { let plain = ""; eachPlain(text, (part) => { plain += part; return part; }); return CODE.test(plain); };
 
 /** A power or an index of more than one character. A command only when it is a letter: \frac and the like have arguments. */
