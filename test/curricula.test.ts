@@ -425,3 +425,44 @@ test("deleting the daily curriculum's last course brings back what was set aside
   const day = await today(env, null, ZONE);
   assert.deepEqual([day.recall.status, day.recall.answered, day.recall.total], ["ready", 1, 10]);
 });
+
+test("a finished day stays finished when its course is deleted, and a late answer to a question set aside is stored", async () => {
+  const env = makeEnv();
+  await course(env, "a", 2);
+  await course(env, "b", 2);
+  const a = await saveCurriculum(env, null, null, { course_ids: ["a"], daily: true }, ZONE);
+  const { recall } = await today(env, null, ZONE);
+  before(env, "INSERT INTO recall_attempts", async () => {
+    await saveCurriculum(env, null, null, { course_ids: ["b"], daily: true }, ZONE);
+    assert.equal((await finish(env)).recall.status, "done");
+    await changeRecallSettings(env, null, { recall_source: a.id }, ZONE);
+  });
+  assert.ok((await answerRecall(env, null, recall.question!.id, "0", ZONE)).result.verdict);
+  assert.equal((await today(env, null, ZONE)).streak.today.answered, 3);
+
+  const other = makeEnv();
+  await course(other, "a", 2);
+  await course(other, "b", 2);
+  await today(other, null, ZONE);
+  await saveCurriculum(other, null, null, { course_ids: ["b"], daily: true }, ZONE);
+  await finish(other);
+  await removeCourse(other, null, "b", ZONE);
+  const day = await today(other, null, ZONE);
+  assert.deepEqual([day.recall.status, day.recall.lead], ["done", "Recall done for today."]);
+  // "5 more" opens it again, and then a change of source counts as on any open day.
+  assert.equal((await moreRecall(other, null, ZONE)).recall.status, "ready");
+});
+
+test("trying a curriculum already answered in full, and going back, keeps the rest of the set", async () => {
+  const env = makeEnv();
+  await course(env, "a", 1);
+  await course(env, "b", 8);
+  await today(env, null, ZONE);
+  const [one] = (await setRows(env)).filter((r) => r.course_id === "a");
+  await answerRecall(env, null, one!.id, "0", ZONE);
+  const total = (await setRows(env)).length;
+  await saveCurriculum(env, null, null, { course_ids: ["a"], daily: true }, ZONE);
+  await changeRecallSettings(env, null, { recall_source: null }, ZONE);
+  const { recall } = await today(env, null, ZONE);
+  assert.deepEqual([recall.status, recall.answered, recall.total], ["ready", 1, total]);
+});
