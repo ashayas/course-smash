@@ -1256,9 +1256,11 @@ function curriculumPicker(data, token, editing, all, draft) {
     draft.saved = now;
     return (draft.id = id);
   };
+  const unsure = new Set(); // Switches sent in a save that failed: the server may have them, so the next save sends them again.
   const save = act("Save", editing ? "" : "button-ink", async () => {
     if (all) {
-      const change = Object.fromEntries(everything.filter((c) => c.included !== picked.has(c.id)).map((c) => [c.id, picked.has(c.id)]));
+      const change = Object.fromEntries(everything.filter((c) => c.included !== picked.has(c.id) || unsure.has(c.id)).map((c) => [c.id, picked.has(c.id)]));
+      for (const id of Object.keys(change)) unsure.add(id);
       await api("/api/settings", { method: "PUT", body: JSON.stringify({ recall_courses: change }) });
     } else {
       await store();
