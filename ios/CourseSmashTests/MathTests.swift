@@ -159,6 +159,18 @@ final class MathTests: XCTestCase {
         XCTAssertFalse(words.contains("\\"))
     }
 
+    func testNothingIsLeftOutWithoutAWord() {
+        // SwiftMath skips characters it doesn't know and reports no error. Those formulas are shown as plain text.
+        for (tex, plain) in [(#"a \lesssim b"#, "a ≲ b"), (#"A \nsubseteq B"#, "A ⊈ B"), (#"f \triangleq g"#, "f ≜ g"), (#"\varsigma"#, "ς"), ("a ☃ b", "a ☃ b")] {
+            XCTAssertNil(MathRenderer.shared.formula(tex: tex, display: false, size: 19), tex)
+            XCTAssertEqual(MathTeX.plain(tex), plain)
+        }
+        // Symbols typed as characters are set like their commands.
+        XCTAssertEqual(MathTeX.prepare("x ≤ y"), #"x \le y"#)
+        XCTAssertEqual(MathTeX.prepare("αx − β"), #"\alpha x - \beta"#)
+        XCTAssertNotNil(MathRenderer.shared.formula(tex: "x ≤ α", display: false, size: 19))
+    }
+
     // MARK: Shims
 
     func testShimsRewriteWhatSwiftMathLacks() {

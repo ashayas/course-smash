@@ -4,7 +4,9 @@ import android.annotation.SuppressLint
 import android.graphics.Color as AndroidColor
 import android.view.View
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -87,6 +89,13 @@ private fun MathText(source: String, style: TypeStyle, color: Color, modifier: M
     var ready by remember(page) { mutableStateOf(false) }
     var late by remember(page) { mutableStateOf(false) }
     LaunchedEffect(page) { delay(350); late = true }
+    // Android's web view can be missing (while it updates), or its process can be killed when memory runs low. Either
+    // way the text is shown in its plain form, and the app carries on.
+    var failed by remember { mutableStateOf(false) }
+    if (failed) {
+        T(words, style, modifier, color, heading = heading)
+        return
+    }
     val known = height
 
     Box(modifier.fillMaxWidth().semantics { contentDescription = words; if (heading) heading() }) {
@@ -96,7 +105,15 @@ private fun MathText(source: String, style: TypeStyle, color: Color, modifier: M
                 .alpha(if (ready) 1f else 0f)
                 .then(if (ready) Modifier else Modifier.testTag("math-pending")),
             factory = { context ->
-                StillWebView(context).apply {
+                val view = try { StillWebView(context) } catch (e: RuntimeException) { null }
+                if (view == null) failed = true
+                view?.apply {
+                    webViewClient = object : WebViewClient() {
+                        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                            failed = true
+                            return true
+                        }
+                    }
                     // The only scripts that run here are the bundled KaTeX and math.js. Model text goes in through textContent.
                     settings.javaScriptEnabled = true
                     settings.allowContentAccess = false
@@ -118,9 +135,10 @@ private fun MathText(source: String, style: TypeStyle, color: Color, modifier: M
                     val bridge = MathBridge(this)
                     tag = bridge
                     addJavascriptInterface(bridge, "Android")
-                }
+                } ?: View(context)
             },
-            update = { view ->
+            update = { shown ->
+                val view = shown as? WebView ?: return@AndroidView
                 val bridge = view.tag as MathBridge
                 bridge.onSize = { reported ->
                     knownHeights[page] = reported
@@ -139,7 +157,7 @@ private fun MathText(source: String, style: TypeStyle, color: Color, modifier: M
                     view.loadDataWithBaseURL("file:///android_asset/", html, "text/html", "utf-8", null)
                 }
             },
-            onRelease = { view -> view.destroy() },
+            onRelease = { view -> (view as? WebView)?.destroy() },
         )
     }
 }

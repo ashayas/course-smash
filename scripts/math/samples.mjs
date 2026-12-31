@@ -5,8 +5,8 @@
 // `visual` is data for a drawing in the question; `explains` names the drawing expected with the verdict.
 const r = String.raw;
 
-const NORM_PROMPT = r`Which expression correctly gives the Euclidean norm of a vector \(v = (v_1, v_2, \dots, v_n)\) in \(\mathbb{R}^n\)?`;
-const NORM_OPTIONS = [r`\|v\| = \sqrt{v_1 + v_2 + \dots + v_n}`, r`\|v\| = \sqrt{v_1^2 + v_2^2 + \dots + v_n^2}`, r`\|v\| = \max\{|v_1|, |v_2|, \dots, |v_n|\}`, r`\|v\| = |v_1| + |v_2| + \dots + |v_n|`];
+const NORM_PROMPT = r`Which expression correctly gives the Euclidean norm of a vector \(v = (v_1, v_2, \ldots, v_n)\) in \(\mathbb{R}^n\)?`;
+const NORM_OPTIONS = [r`\|v\| = \sqrt{v_1 + v_2 + \cdots + v_n}`, r`\|v\| = \sqrt{v_1^2 + v_2^2 + \cdots + v_n^2}`, r`\|v\| = \max\{|v_1|, |v_2|, \ldots, |v_n|\}`, r`\|v\| = |v_1| + |v_2| + \cdots + |v_n|`];
 
 export const SAMPLES = [
   // The question from the learner's screenshot, as it was stored: an agent-written follow-up whose options are bare LaTeX.
@@ -14,13 +14,13 @@ export const SAMPLES = [
     id: "norm-bare", type: "whole options in LaTeX with no delimiters", concept: "euclidean norm", answer: 1,
     raw: {
       prompt: "Which expression correctly gives the Euclidean norm of a vector v = (v₁, v₂, ..., vₙ) in ℝⁿ?",
-      options: NORM_OPTIONS,
+      options: NORM_OPTIONS.map((option) => option.replace(/\\[lc]dots/g, '\\dots')),
       reference: r`The Euclidean norm is \|v\| = \sqrt{v_1^2 + v_2^2 + \dots + v_n^2}, the square root of the sum of the squared components.`,
     },
     clean: {
       prompt: NORM_PROMPT,
       options: NORM_OPTIONS.map((option) => `\\(${option}\\)`),
-      reference: r`The Euclidean norm is \(\|v\| = \sqrt{v_1^2 + v_2^2 + \dots + v_n^2}\), the square root of the sum of the squared components.`,
+      reference: r`The Euclidean norm is \(\|v\| = \sqrt{v_1^2 + v_2^2 + \cdots + v_n^2}\), the square root of the sum of the squared components.`,
     },
   },
   {
@@ -128,8 +128,8 @@ export const SAMPLES = [
       reference: "The Euclidean norm is the square root of the sum of the squared components.",
     },
     clean: {
-      prompt: r`Which expression correctly gives the Euclidean norm of a vector \(v = (v_1, v_2, \dots, v_n)\) in \(\mathbb{R}^n\)?`,
-      options: [r`\(\|v\| = \sqrt{v_1 + v_2 + \dots + v_n}\)`, r`\(\|v\| = \sqrt{v_1^2 + v_2^2 + \dots + v_n^2}\)`, r`\(\|v\| = \max\{|v_1|, |v_2|, \dots, |v_n|\}\)`, r`\(\|v\| = |v_1| + |v_2| + \dots + |v_n|\)`],
+      prompt: r`Which expression correctly gives the Euclidean norm of a vector \(v = (v_1, v_2, \ldots, v_n)\) in \(\mathbb{R}^n\)?`,
+      options: [r`\(\|v\| = \sqrt{v_1 + v_2 + \cdots + v_n}\)`, r`\(\|v\| = \sqrt{v_1^2 + v_2^2 + \cdots + v_n^2}\)`, r`\(\|v\| = \max\{|v_1|, |v_2|, \ldots, |v_n|\}\)`, r`\(\|v\| = |v_1| + |v_2| + \cdots + |v_n|\)`],
       reference: "The Euclidean norm is the square root of the sum of the squared components.",
     },
   },
@@ -183,7 +183,7 @@ export const SAMPLES = [
   {
     id: "sum", type: "summation and fraction", concept: "arithmetic series", answer: 1,
     clean: {
-      prompt: r`A nested loop does \(1 + 2 + \dots + n\) steps. Which closed form equals \( \sum_{i=1}^{n} i \)?`,
+      prompt: r`A nested loop does \(1 + 2 + \cdots + n\) steps. Which closed form equals \( \sum_{i=1}^{n} i \)?`,
       options: [r`\( n^2 \)`, r`\( \frac{n(n+1)}{2} \)`, r`\( \frac{n(n-1)}{2} \)`, r`\( 2^n - 1 \)`],
       reference: r`Pairing the first and last terms gives \( \sum_{i=1}^{n} i = \frac{n(n+1)}{2} \), which is \(\Theta(n^2)\).`,
     },

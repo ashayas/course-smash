@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { normalizeMath, normalizeQuestion, sameContent, showQuestion } from "../src/math";
+import { GREEK } from "../src/formula";
 import { sanitizeSvg } from "../src/figure";
 import { drawVisual, explainFigure, explainVisual, parseVisual, prettyMath } from "../src/schematic";
 import { answerQuestion, courseView } from "../src/agent";
@@ -245,4 +246,30 @@ test("a LaTeX comment does not hide what follows it", () => {
 test("the options read the same with and without the reference", () => {
   const q = { prompt: "Which is half?", options: ["x / 2", "x / 3", "x", "2"] };
   assert.deepEqual(showQuestion({ ...q, reference: "Use x²." }).options, showQuestion(q).options);
+});
+
+/** Commands that SwiftMath 1.7.3 can set without help. iPhone apps up to build 5 pass it LaTeX as it comes. */
+const SWIFTMATH = new Set(("frac sqrt sum prod int log lg ln exp sin cos tan tanh sinh cosh det min max dim sup inf lim Pr mathbb mathrm text ldots cdots infty nabla partial forall exists emptyset ell " +
+  "le ge ne approx times cdot to pm in notin subset subseteq supseteq cup cap propto equiv ll gg circ odot otimes oplus mapsto perp sim " + Object.values(GREEK).join(" ")).split(" "));
+test("the server only writes commands that iPhone apps already installed can set", () => {
+  const written = [
+    "(v₁, v₂, …, vₙ) in ℝⁿ", "softmax(z_i) = e^{z_i}", "1 + 2 + … + n = n²", "x_t ∈ ℝ^d, W ⊙ M ≠ 0", "∇L(θ_t) ≈ ∑ x_i · y_i", r`\(x ≤ y, α → β, v₁…vₙ, ‖v‖\)`, r`\(\operatorname{rank} A \le \dots\)`,
+    ...Object.keys(GREEK).map((c) => `\\(${c}_{t+1} = ${c}_t − 1\\)`),
+  ].map(normalizeMath);
+  for (const text of written) {
+    const math = [...text.matchAll(/\\\(([\s\S]+?)\\\)/g)].map((m) => m[1]!).join(" ");
+    assert.ok(math, text);
+    assert.match(math, /^[\x00-\x7f]*$/, text);
+    for (const [, name] of math.matchAll(/\\([A-Za-z]+)/g)) assert.ok(SWIFTMATH.has(name!), `\\${name} in ${text}`);
+  }
+  assert.equal(normalizeMath("(v₁, v₂, …, vₙ)"), r`\((v_1, v_2, \ldots, v_n)\)`);
+  assert.equal(normalizeMath(r`\(x ≤ y\)`), r`\(x \le y\)`);
+});
+
+test("code without backticks, and a pattern's own backslashes, are left alone", () => {
+  for (const text of [
+    "In C, what does int x = a^b; do?", "if (x_i > 0) return x_i;", "What does SELECT a_b FROM t WHERE x_1 = 2 return?", "for (i = 0; i < n^2; i++) { a[i] = x_i; }",
+    r`In Java the pattern "\\(a\\)" is a regex for (a).`,
+  ]) assert.equal(normalizeMath(text), text);
+  assert.equal(normalizeMath("If x_i > 0, return to T(n) = O(n^2); otherwise stop."), r`If \(x_i > 0\), return to \(T(n) = O(n^2)\); otherwise stop.`);
 });

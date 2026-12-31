@@ -145,7 +145,8 @@ struct RichText: View {
         for piece in pieces(of: source) {
             switch piece {
             case let .text(text):
-                let text = afterBlock ? text.replacingOccurrences(of: #"^\s+"#, with: "", options: .regularExpression) : text
+                // A full stop left on a line of its own after a formula's block says nothing.
+                let text = afterBlock ? text.replacingOccurrences(of: #"^[.,;:]?\s+|^[.,;:]$"#, with: "", options: .regularExpression) : text
                 if !text.isEmpty { line.append(.text(text)) }
                 afterBlock = false
             case let .math(tex, display: true):
@@ -234,18 +235,24 @@ private struct MathImage: View {
     var body: some View {
         ShrinkToFit(natural: formula.size, floor: floor) {
             GeometryReader { box in
-                ScrollView(.horizontal) {
-                    Image(uiImage: formula.image)
-                        .renderingMode(.template)
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: formula.size.width * box.size.height / formula.size.height, height: box.size.height)
+                // Only a formula that needs it scrolls. A scroll view takes the taps meant for the option around it.
+                if formula.size.width * floor <= box.size.width + 1 {
+                    image(height: box.size.height)
+                } else {
+                    ScrollView(.horizontal) { image(height: box.size.height) }
+                        .scrollIndicatorsFlash(onAppear: true)
+                        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
                 }
-                .scrollIndicatorsFlash(onAppear: true)
-                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-                .scrollDisabled(formula.size.width * floor <= box.size.width + 1)
             }
         }
+    }
+
+    private func image(height: CGFloat) -> some View {
+        Image(uiImage: formula.image)
+            .renderingMode(.template)
+            .resizable()
+            .interpolation(.high)
+            .frame(width: formula.size.width * height / formula.size.height, height: height)
     }
 }
 
@@ -328,12 +335,14 @@ final class MathRenderer {
         let key = "\(display)|\(size)|\(tex)"
         if let cached = cache[key] { return cached }
         let formula = render(tex: MathTeX.prepare(tex), display: display, size: size)
+        // Each entry holds an image, so the cache starts over instead of growing with every question and text size.
+        if cache.count >= 400 { cache.removeAll() }
         cache[key] = formula
         return formula
     }
 
     private func render(tex: String, display: Bool, size: CGFloat) -> Formula? {
-        guard !tex.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        guard !tex.trimmingCharacters(in: .whitespaces).isEmpty, MathTeX.canTypeset(tex) else { return nil }
         let label = MTMathUILabel()
         label.fontSize = size * 1.05
         label.labelMode = display ? .display : .text

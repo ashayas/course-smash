@@ -735,7 +735,8 @@ final class WalkthroughTests: XCTestCase {
                 if pick.exists { option = pick }
             }
             scrollTo(option)
-            option.tap()
+            // On the formula itself, not beside it: a formula must not take the tap from its option.
+            option.coordinate(withNormalizedOffset: CGVector(dx: 0.22, dy: 0.5)).tap()
         } else {
             let answer = app.textViews["short-answer"]
             XCTAssertTrue(answer.waitForExistence(timeout: 10))

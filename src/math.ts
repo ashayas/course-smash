@@ -6,7 +6,7 @@
 // It never changes meaning: sameContent() checks that the letters and digits of a text are the same, in the
 // same order, before and after, and every caller keeps the original when they are not.
 
-import { COMMANDS, GREEK, LOWERED, RAISED, expression, isBareFormula, isExpression, repairEscapes, wrapFormulas } from "./formula";
+import { COMMANDS, GREEK, LOWERED, RAISED, expression, isBareFormula, isExpression, repairEscapes, spellSymbols, wrapFormulas } from "./formula";
 
 const SYMBOL: Record<string, string> = {
   "≤": "\\le ", "≥": "\\ge ", "≠": "\\ne ", "≈": "\\approx ", "×": "\\times ", "·": "\\cdot ", "−": "-", "∞": "\\infty ", "∈": "\\in ",
@@ -447,7 +447,9 @@ export function normalizeTexts(texts: string[], debug = false): string[] {
   // Far longer than any question. Reading it could take too long for one request.
   if (texts.some((text) => text.length > LONGEST)) return texts;
   const sources = texts.map((text) => eachPlain(text, repairEscapes, LITERAL));
-  let current = sources.map((text) => {
+  const code = sources.map(isCode);
+  let current = sources.map((text, i) => {
+    if (code[i]) return text;
     const first = eachPlain(text, dollars, LITERAL);
     if (isBareFormula(first)) return `\\(${first.trim()}\\)`;
     return pass(eachPlain(first, (plain) => wrapFormulas(plain.replace(/(\d)\\%/g, "$1%"))), null);
@@ -456,13 +458,28 @@ export function normalizeTexts(texts: string[], debug = false): string[] {
   for (let round = 0; round < 4; round++) {
     const variables = new Set<string>();
     for (const text of current) variablesIn(text, variables);
-    const next = current.map((text) => (variables.size && isExpression(text) ? expression(text) : pass(text, variables)));
+    const next = current.map((text, i) => code[i] ? text : (variables.size && isExpression(text) ? expression(text) : pass(text, variables)));
     if (next.every((text, i) => text === current[i])) break;
     current = next;
   }
   if (debug) return current;
   return current.map((text, i) => finish(sameContent(sources[i]!, text) && !cutsANumber(sources[i]!, text) ? text : sources[i]!));
 }
+
+const AXIS = String.raw`[-+=<>]|\\(?:cdot|times|oplus|otimes|cup|cap|le|ge|leq|geq|to)(?![A-Za-z])`;
+const DOTS = new RegExp(String.raw`(?<before>(?:${AXIS})\s*)?\\dots(?![A-Za-z])(?=(?<after>\s*(?:${AXIS}))?)`, "g");
+/**
+ * \\dots and \\operatorname as commands every client can set. The iPhone app's typesetter knows neither, and the versions
+ * already installed would show their names. Dots sit on the axis next to an operator and on the baseline in a list.
+ */
+const plainCommands = (tex: string) =>
+  tex
+    .replace(DOTS, (...m) => { const { before, after } = m.at(-1) as Record<string, string | undefined>; return `${before ?? ""}${before || after ? "\\cdots" : "\\ldots"}`; })
+    .replace(/\\operatorname\{([A-Za-z]+)\}(\s*(?=[A-Za-z0-9\\]))?/g, (m, name: string, gap?: string) => `\\mathrm{${name}}${gap === undefined ? "" : "\\,"}`);
+
+/** Lines of a program or a query typed without backticks: "int x = a^b;", "return x_i;", "SELECT a_b FROM t". */
+const CODE = /(?<!\\)\b(?:int|float|double|char|bool|const|unsigned|long)\s+\*?[A-Za-z_]\w*\s*(?:=|;|\[|\()|\breturn\s+(?=[\w ]*[_([\d+*/])[\w.()[\]+*/ -]{1,40};|;\s*(?:$|\n|\})|\bSELECT\s[\s\S]+?\sFROM\s|\bdef \w+\(|\b(?:for|while|if)\s*\([^)]*\)\s*(?:\{|return\b)/;
+const isCode = (text: string) => { let plain = ""; eachPlain(text, (part) => { plain += part; return part; }); return CODE.test(plain); };
 
 /**
  * The last touches inside formulas, whoever wrote their delimiters. 2^31 and x^-1 raise only one character in LaTeX,
@@ -472,7 +489,7 @@ export function normalizeTexts(texts: string[], debug = false): string[] {
 const finish = (text: string) =>
   text.replace(/```[\s\S]*?```|`[^`\n]+`|\\\([\s\S]+?\\\)|\\\[[\s\S]+?\\\]/g, (m) => {
     if (m[0] === "`") return m;
-    const tex = m.replace(/([\^_])([-−+]?\d+\.\d+|[-−+]?\d{2,}|[-−+]\d|[-−](?:[A-Za-z]|\\[A-Za-z]+))/g, "$1{$2}");
+    const tex = plainCommands(spellSymbols(m)).replace(/([\^_])([-−+]?\d+\.\d+|[-−+]?\d{2,}|[-−+]\d|[-−](?:[A-Za-z]|\\[A-Za-z]+))/g, "$1{$2}");
     return m[1] === "(" ? tex.replace(/(?<!\\)%[^\n]*\n/g, "\n").replace(/\s*\n\s*/g, " ") : tex;
   });
 /** Whether a rewrite ended or began a formula in the middle of a number, which would change its value. */

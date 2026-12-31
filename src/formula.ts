@@ -230,6 +230,15 @@ function write(pieces: Piece[]) {
   }
   return out;
 }
+/** Symbols and Greek letters typed inside a formula, as commands. Not every client's typesetter knows the characters. */
+export const spellSymbols = (tex: string) =>
+  /^[\x00-\x7f]*$/.test(tex) ? tex : tex.replace(/\\(?:text[a-z]*|mbox)\{[^{}]*\}|[⁰¹²³⁴-⁹ⁿⁱ⁺⁻ᵏᵐᵀʲˣᵗᵈ⁽⁾]+|[₀-₉ₙᵢⱼₖₘₜₓ₊₋₍₎]+|[^\x00-\x7f]/gu, (c, at: number) => {
+    if (c[0] === "\\") return c;
+    const table = c[0]! in RAISED ? RAISED : c[0]! in LOWERED ? LOWERED : null;
+    if (table) return `${table === RAISED ? "^" : "_"}{${[...c].map((x) => table[x]).join("")}}`;
+    const command = c in GREEK ? `\\${GREEK[c]}` : c in BLACKBOARD ? `\\mathbb{${BLACKBOARD[c]}}` : c in SYMBOLS ? SYMBOLS[c]!.tex : c === "−" ? "-" : c === "…" ? "\\ldots" : c === "⋯" ? "\\cdots" : c === "‖" ? "\\|" : null;
+    return command ? command + (/[A-Za-z]$/.test(command) && /[A-Za-z]/.test(tex[at + c.length] ?? "") ? " " : "") : c;
+  });
 /** Unicode inside a script or an argument, as LaTeX. */
 const convert = (text: string) => (/^[\x20-\x7e]*$/.test(text) ? text : write(read(text, false)));
 
@@ -320,7 +329,7 @@ function isFormula(all: Piece[], from: number, to: number) {
 /** Bars come in pairs, apart from the one in P(A|B) and {x | x > 0}. */
 const bars = (run: Piece[]) => run.filter((p) => p.kind === "bar" && p.tex === "\\|").length % 2 === 0;
 
-const PATTERNS = /\b(?:grep|sed|awk|regex|regexp|regular expression|escape sequence)s?\b/i;
+export const PATTERNS = /\b(?:grep|sed|awk|regex|regexp|regular expression|escape sequence)s?\b/i;
 
 /** Puts \( \) around the formulas in a piece of text that has no delimiters in it. */
 export function wrapFormulas(text: string): string {
@@ -422,7 +431,8 @@ export function repairEscapes(text: string) {
       .replace(/\r(?=ho(?![a-z])|ight|angle|floor|ceil|Vert)/g, "\\r")
       .replace(/\n(?=abla|eq(?![a-z])|otin)/g, "\\n");
   }
-  if (text.includes("\\\\") && !text.includes("\\begin")) {
+  // In a text about patterns, two backslashes are the point: "\\\\(a\\\\)" is how Java writes \\(a\\).
+  if (text.includes("\\\\") && !text.includes("\\begin") && !PATTERNS.test(text)) {
     text = text.replace(/\\{2,}(?=([A-Za-z]+)|[()[\]{}|])/g, (m, name?: string) => (name === undefined || COMMANDS.has(name) ? "\\" : m));
   }
   return text;

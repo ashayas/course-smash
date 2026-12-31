@@ -74,9 +74,26 @@ enum MathTeX {
         ":": #"\>"#, "bmod": #"\ \mathrm{mod}\ "#, "mod": #"\ \mathrm{mod}\ "#,
         "argmax": #"\mathrm{argmax}"#, "argmin": #"\mathrm{argmin}"#, "tr": #"\mathrm{tr}"#,
         "varnothing": #"\emptyset"#, "geqslant": #"\geq"#, "leqslant": #"\leq"#,
-        "lesssim": "≲", "gtrsim": "≳", "nless": "≮", "ngtr": "≯", "triangleq": "≜", "coloneqq": ":=",
-        "checkmark": "✓", "nsubseteq": "⊈", "complement": "∁",
+        "coloneqq": ":=",
+        // SwiftMath has no glyph for these, or the wrong one (it sets \\varsigma as a rho). As characters they fail
+        // `canTypeset`, so the formula is shown in its plain form, which has them all.
+        "lesssim": "≲", "gtrsim": "≳", "nless": "≮", "ngtr": "≯", "triangleq": "≜",
+        "checkmark": "✓", "nsubseteq": "⊈", "complement": "∁", "varsigma": "ς",
     ]
+
+    /// Symbols typed as characters, and the commands SwiftMath knows them by.
+    private static let typed: [Character: String] = {
+        let entries = "≤le ≥ge ≠ne ≈approx ×times ·cdot ⋅cdot →to ±pm ∈in ∉notin ⊂subset ⊆subseteq ⊇supseteq ∪cup ∩cap ∝propto ≡equiv ≪ll ≫gg ∘circ ⊙odot ⊗otimes ⊕oplus ∞infty ∇nabla ∂partial ∑sum ∏prod ∫int ∀forall ∃exists ∅emptyset ℓell …ldots ⋯cdots ‖| "
+            + "αalpha βbeta γgamma δdelta εepsilon ζzeta ηeta θtheta ιiota κkappa λlambda μmu νnu ξxi πpi ρrho σsigma τtau υupsilon φphi χchi ψpsi ωomega ϕphi ϵepsilon ΓGamma ΔDelta ΘTheta ΛLambda ΞXi ΠPi ΣSigma ΦPhi ΨPsi ΩOmega"
+        return Dictionary(uniqueKeysWithValues: entries.split(separator: " ").map { ($0.first!, String($0.dropFirst())) })
+    }()
+
+    /// Whether SwiftMath will draw every character of a prepared formula. It leaves out the ones it doesn't know
+    /// without saying so, and "a ≲ b" would read "a b".
+    static func canTypeset(_ prepared: String) -> Bool {
+        prepared.unicodeScalars.allSatisfy { $0.isASCII || ("\u{0410}"..."\u{044F}").contains($0) || "áéíóúýàèìòùâêîôûäëïöüÿãñõçøåæœß".unicodeScalars.contains($0) }
+            && !tokens(prepared).contains { $0.isChar("$") || $0.isChar("#") || $0.isChar("%") }
+    }
 
     /// Commands that only change size or grouping. They go, and what they wrapped stays.
     private static let dropped: Set<String> = [
@@ -124,7 +141,13 @@ enum MathTeX {
         while index < source.count {
             let token = source[index]
             index += 1
-            guard token.kind == .command else { out.append(token); continue }
+            guard token.kind == .command else {
+                if token.kind == .char, let character = token.text.first, let name = typed[character] { out.append(.command(name)) }
+                else if token.isChar("−") || token.isChar("–") { out.append(.char("-")) }
+                else if token.isChar("~") { out.append(.command(" ")) }
+                else { out.append(token) }
+                continue
+            }
             let name = token.name
             switch name {
             case "dots":
@@ -469,7 +492,7 @@ enum MathTeX {
         "infty": "∞", "sum": "∑", "prod": "∏", "int": "∫", "partial": "∂", "nabla": "∇", "ldots": "…", "cdots": "⋯", "vdots": "⋮", "ddots": "⋱",
         "top": "⊤", "ell": "ℓ", "lceil": "⌈", "rceil": "⌉", "lfloor": "⌊", "rfloor": "⌋", "langle": "⟨", "rangle": "⟩",
         "forall": "∀", "exists": "∃", "emptyset": "∅", "neg": "¬", "lnot": "¬", "star": "⋆", "ast": "∗", "bullet": "•", "dagger": "†",
-        "angle": "∠", "prime": "′", "hbar": "ℏ", "Re": "ℜ", "aleph": "ℵ", "triangle": "△", "square": "□", "degree": "°",
+        "angle": "∠", "prime": "′", "hbar": "ℏ", "Re": "ℜ", "aleph": "ℵ", "triangle": "△", "square": "□", "checkmark": "✓", "complement": "∁", "degree": "°",
         "|": "‖", "Vert": "‖", "vert": "|", "lbrace": "{", "rbrace": "}", "backslash": "∖", "uparrow": "↑", "downarrow": "↓",
         "{": "{", "}": "}", "%": "%", "$": "$", "#": "#", "_": "_", "&": "&",
         "quad": " ", "qquad": " ", ",": " ", ";": " ", ">": " ", " ": " ", "!": "", "\\": "; ",
@@ -483,6 +506,7 @@ enum MathTeX {
         "in": "∈", "notin": "∉", "subset": "⊂", "subseteq": "⊆", "supset": "⊃", "supseteq": "⊇", "cup": "∪", "cap": "∩",
         "mid": "|", "circ": "∘", "odot": "⊙", "oplus": "⊕", "otimes": "⊗", "land": "∧", "wedge": "∧", "lor": "∨", "vee": "∨",
         "setminus": "∖", "perp": "⊥", "parallel": "∥",
+        "lesssim": "≲", "gtrsim": "≳", "nless": "≮", "ngtr": "≯", "triangleq": "≜", "nsubseteq": "⊈",
     ]
     private static let raised: [Character: Character] = [
         "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹",

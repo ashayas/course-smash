@@ -75,7 +75,7 @@
       }
       if (alone) {
         // On its own a formula has the room for full-size fractions and sums, as long as it still fits on one line.
-        // (\displaystyle makes it one piece, so a long one keeps the inline form, which can wrap.)
+        // A long one goes back to the inline form, whose smaller fractions leave it more room.
         typeset(`\\displaystyle ${f.tex}`, f.span, false);
         if (Math.max(0, ...pieces(f.span)) > width) typeset(f.tex, f.span, false);
         // A little too long for one line: slightly smaller reads better than a break after "=".
@@ -88,8 +88,8 @@
         if (whole <= width) continue;
         if (whole * FLOOR <= width) { scale(f.span, width / whole); continue; }
         // Still too wide: the same formula, at full size, on as many centred lines as it needs. It is set as an inline
-        // formula, since KaTeX only breaks those. (\displaystyle in front would make it one piece again.)
-        f.wrapped = typeset(f.tex, f.span, false);
+        // formula, since KaTeX only breaks those, and \displaystyle keeps its sums and fractions full size.
+        f.wrapped = typeset(`\\displaystyle ${f.tex}`, f.span, false);
         if (f.wrapped) f.span.classList.add("wrapped"); else typeset(f.tex, f.span, true);
       }
       // A piece that can't break and is wider than the line (a wide matrix, a long fraction) is shrunk until it fits.

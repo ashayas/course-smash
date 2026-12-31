@@ -56,7 +56,7 @@ function roomFor(span) {
 }
 function fitMath() {
   // An option that is one formula has the room for full-size fractions and sums, as long as it fits on one line.
-  // (\displaystyle makes it one piece, so a long one keeps the inline form, which can wrap.)
+  // A long one goes back to the inline form, whose smaller fractions leave it more room.
   for (const span of app.querySelectorAll(".option-math .math-inline:not([data-lone])")) {
     const tex = inlineTex.get(span);
     if (!tex) continue;
