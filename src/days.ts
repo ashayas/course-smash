@@ -11,7 +11,7 @@ const ROLLOVER_HOUR = 3;
 export const DAY_GOAL = 5;
 const REST_EVERY = 7;
 const MAX_REST = 2;
-const GOALS = [5, 10, 15, 20];
+export const GOALS = [5, 10, 15, 20];
 
 /** The key for a learner in the recall tables. The admin account is owner NULL elsewhere, and '' here. */
 export const ownerKey = (owner: string | null) => owner ?? "";

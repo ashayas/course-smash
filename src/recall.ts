@@ -11,7 +11,7 @@
 // - "Recall this course" is a session of questions from one course's passed modules, outside the day's set
 //   (recall_sessions). It is graded, scheduled and counted toward the day the same way.
 import { type Answer, type BankQuestion, AnswerError, SCORE, answerQuestion, catalogCards, concept, gradeShort, listCourses, placeOptions, privateBankId, shuffled } from "./agent";
-import { DAY_MS, type Learner, countDay, currentDay, getLearner, localDay, recordAnswer, setRecallSkipped, streakView } from "./days";
+import { DAY_MS, type Learner, countDay, currentDay, getLearner, localDay, ownerKey, recordAnswer, saveSettings, setRecallSkipped, settingsView, streakView } from "./days";
 import { nearestCourses, storedCloseness } from "./embeddings";
 import { type Grade, first, intervalDays, retrievability, review } from "./fsrs";
 
@@ -514,6 +514,12 @@ async function findRow(env: Env, key: string, id: string) {
   return row;
 }
 
+/** What a client that takes answers as letters needs before it submits one: the options, and whether it is closed. */
+export async function recallChoices(env: Env, owner: string | null, id: string) {
+  const row = await findRow(env, ownerKey(owner), id);
+  return { options: row.options ? (JSON.parse(row.options) as string[]) : null, answered: row.status === "answered" };
+}
+
 const findSession = (env: Env, key: string, id: string | null) =>
   id ? env.DB.prepare("SELECT * FROM recall_sessions WHERE id = ? AND owner = ?").bind(id, key).first<Session>() : Promise.resolve(null);
 
@@ -774,6 +780,27 @@ export async function setRecallCourses(env: Env, owner: string | null, choices: 
     env.DB.prepare("UPDATE courses SET in_recall = ? WHERE id = ? AND owner IS ?").bind(on ? 1 : 0, id, owner),
     ...(on ? [] : [env.DB.prepare("DELETE FROM recall_questions WHERE owner = ? AND course_id = ? AND day = ? AND session_id IS NULL AND status = 'set'").bind(learner.owner, id, day)]),
   ]));
+}
+
+/* Settings */
+
+/** The recall settings, with the learner's courses and whether each is in daily recall. */
+export async function recallSettings(env: Env, owner: string | null, zone?: string | null) {
+  return { ...settingsView(await getLearner(env, owner, zone)), recall_courses: await recallCourses(env, owner, zone) };
+}
+
+/** Change any of the recall settings. Everything is checked before anything is saved, so a bad request changes nothing. */
+export async function changeRecallSettings(env: Env, owner: string | null, change: { daily_goal?: unknown; short_answers?: unknown; recall_courses?: unknown }, zone?: string | null) {
+  const choices = change.recall_courses === undefined ? [] : await checkRecallCourses(env, owner, change.recall_courses);
+  if (!choices) throw new AnswerError("Pick from your own courses.", 400);
+  if (!(await saveSettings(env, await getLearner(env, owner, zone), change))) throw new AnswerError("Pick one of the choices on the screen.", 400);
+  await setRecallCourses(env, owner, choices, zone);
+  return recallSettings(env, owner, zone);
+}
+
+/** The streak and the 28-day calendar on their own. */
+export async function streak(env: Env, owner: string | null, zone?: string | null, now = Date.now()) {
+  return streakView(env, await getLearner(env, owner, zone, now), now);
 }
 
 /**

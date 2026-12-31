@@ -172,7 +172,18 @@ Run the same command again to change a password. That also signs the person out 
 
 ## MCP
 
-`/mcp` serves MCP over Streamable HTTP, with `Authorization: Basic base64(username:password)` for any account. Tools: `create_course`, `list_library`, `start_library_course`, `list_courses`, `get_course`, `answer_question`, `advance_course`.
+`/mcp` serves MCP over Streamable HTTP, with `Authorization: Basic base64(username:password)` for any account.
+
+| Tools | What they do |
+|---|---|
+| `create_course`, `list_library`, `similar_library_courses`, `start_library_course` | Build a course, or find and start one from the library |
+| `list_courses`, `get_course`, `answer_question`, `advance_course` | Take a course |
+| `get_daily_recall`, `answer_recall_question`, `skip_recall_question`, `skip_recall_day`, `more_recall_questions` | Do the day's recall set, one question at a time |
+| `start_recall_session` | Recall one course on its own |
+| `get_recall_settings`, `update_recall_settings` | Daily goal, short answers, and which courses feed recall |
+| `get_stats`, `get_streak` | Accuracy and activity, the streak and its 28-day calendar |
+
+Ask your client for "my daily recall" to start. Multiple-choice recall answers are sent as letters. MCP clients don't send a time zone, so the day follows the one the web app or a phone last stored for the account.
 
 ## iOS and Android apps
 
