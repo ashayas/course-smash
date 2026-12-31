@@ -244,8 +244,8 @@ struct OptionRow: View {
 
     var body: some View {
         Button(action: choose) {
-            // The letter sits on the first line's baseline, so it stays level with a formula however tall that is.
-            HStack(alignment: .firstTextBaseline, spacing: compact ? 12 : 14) {
+            // The letter sits on the first line's baseline, or level with the middle of an option that is only a formula.
+            HStack(alignment: RichText.isFormula(text) ? .center : .firstTextBaseline, spacing: compact ? 12 : 14) {
                 Text(String(Array("ABCD")[min(index, 3)]))
                     .font(.custom(InterTight.semibold.rawValue, size: compact ? 13 : 15))
                     .foregroundStyle(Theme.paper)

@@ -534,7 +534,7 @@ class WalkthroughTest {
         Espresso.closeSoftKeyboard()
         scrollTo("course-card", mathCard)
         rule.onNode(mathCard).performClick()
-        for (number in 1..22) {
+        for (number in 1..23) {
             // The round ends early if a question could not be graded.
             if (waitForAny(listOf("check-answer", "try-again", "finished"), 240) != "check-answer") return
             val name = "math-%02d".format(number)

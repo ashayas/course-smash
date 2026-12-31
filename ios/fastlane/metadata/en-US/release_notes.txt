@@ -1,3 +1,5 @@
 Choose what daily recall asks about. In You, turn each of your courses on or off for daily recall. Every course starts on.
 
 Recall any course on its own. Open a course you have studied, in your city or the library, and tap Recall for a few questions on the modules you have passed. They count toward your streak and come back on the same schedule as daily recall.
+
+Math reads like math. Formulas in questions, options and explanations are now typeset, and a long one wraps to fit your phone.

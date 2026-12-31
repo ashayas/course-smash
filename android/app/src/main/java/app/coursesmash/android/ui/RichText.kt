@@ -98,8 +98,7 @@ private fun MathText(source: String, style: TypeStyle, color: Color, modifier: M
                     settings.blockNetworkLoads = true
                     settings.textZoom = 100
                     setBackgroundColor(AndroidColor.TRANSPARENT)
-                    // Static content, drawn in software: it looks the same and does not depend on the GPU compositing a web view.
-                    setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                    // No software layer: Android 16's web view draws one squeezed sideways once the view's height has changed.
                     isVerticalScrollBarEnabled = false
                     isHorizontalScrollBarEnabled = false
                     overScrollMode = View.OVER_SCROLL_NEVER

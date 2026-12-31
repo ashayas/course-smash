@@ -46,15 +46,19 @@ const onlyFormula = (text) => /^\s*\\\((.+?)\\\)\s*$/.test(text || "") && [...te
 // arrow keys can scroll it. The sizes are set through the DOM, which the page's CSP allows.
 // A display formula wider than its line is set again so that it wraps the same way, still centred and in display
 // style, so the end of a long line (often the result) is never hidden off the edge. Only a part that can't wrap scrolls.
-const MATH_FLOOR = 0.75;
+const MATH_FLOOR = 0.75, ONE_LINE = 0.8;
 function fitMath() {
   const inline = [...app.querySelectorAll(".math-inline")].map((span) => {
     let box = span.parentElement;
     while (box !== app && getComputedStyle(box).display.startsWith("inline")) box = box.parentElement;
     const style = getComputedStyle(box);
     const room = box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-    const widest = Math.max(0, ...[...span.querySelectorAll(".katex-html > .katex-base")].map((base) => base.offsetWidth)) / (Number(span.dataset.scale) || 1);
-    const scale = room > 0 && widest > room ? Math.max(MATH_FLOOR, Math.floor((room / widest) * 100) / 100) : 1;
+    const parts = [...span.querySelectorAll(".katex-html > .katex-base")].map((base) => base.getBoundingClientRect().width / (Number(span.dataset.scale) || 1));
+    const widest = Math.max(0, ...parts);
+    // An option that is one formula, a little too long for its line, reads better slightly smaller than broken after "=".
+    const whole = span.closest(".option-math") ? parts.reduce((sum, part) => sum + part, 1) : 0;
+    const scale = room > 0 && whole > room && whole * ONE_LINE <= room ? Math.floor((room / whole) * 100) / 100
+      : room > 0 && widest > room ? Math.max(MATH_FLOOR, Math.floor((room / widest) * 100) / 100) : 1;
     return [span, scale, widest * scale > room + 0.5 && room > 0];
   });
   for (const [span, scale, wide] of inline) {

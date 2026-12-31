@@ -7,6 +7,8 @@
   const MATH = /\\\((.+?)\\\)|\\\[([\s\S]+?)\\\]/g;
   /** A display formula is shrunk to fit the line, but not below this. */
   const FLOOR = 0.7;
+  /** How far a formula on its own is shrunk to stay on one line, before it wraps instead. */
+  const ONE_LINE = 0.8;
   /** Nothing is ever made smaller than this, whatever its width. */
   const SMALLEST = 0.45;
 
@@ -78,6 +80,9 @@
         // (\displaystyle makes it one piece, so a long one keeps the inline form, which can wrap.)
         typeset(`\\displaystyle ${f.tex}`, f.span, false);
         if (Math.max(0, ...pieces(f.span)) > width) typeset(f.tex, f.span, false);
+        // A little too long for one line: slightly smaller reads better than a break after "=".
+        const whole = pieces(f.span).reduce((sum, piece) => sum + piece, 0) + 1;
+        if (whole > width && whole * ONE_LINE <= width) { scale(f.span, width / whole); continue; }
       }
       if (f.display) {
         // Centred on one line, shrunk to fit down to the floor.

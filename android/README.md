@@ -5,7 +5,7 @@ The native Android app. It is a Kotlin and Jetpack Compose port of the web app i
 | | |
 |---|---|
 | Application ID | `app.coursesmash.android` |
-| Version | `1.3.0`, version code `5` (`versionName` and `versionCode` in `app/build.gradle.kts`) |
+| Version | `1.3.0`, version code `6` (`versionName` and `versionCode` in `app/build.gradle.kts`) |
 | Runs on | Phones, Android 8.0 (API 26) or later, portrait. Targets API 36. |
 | Server | `https://coursesmash.app` (`API_BASE_URL` in `app/build.gradle.kts`) |
 | Libraries | Jetpack Compose (UI and Foundation), Activity Compose, kotlinx.serialization and coroutines. No Material library and no third-party SDKs. |
@@ -51,7 +51,7 @@ Sources are under `app/src/main/java/app/coursesmash/android`.
 
 **The city art is shared with the web app.** A Gradle task copies `public/city.js` into the app's assets at build time. The app runs it in a web view that is never shown and can load nothing else, and draws the SVG it returns natively on a Compose canvas, with the same looping motion as `public/styles.css`. A new building on the web shows up in the app on the next build. If `city.js` starts using an SVG element, attribute or animation class that `art/Svg.kt` does not read, add it there.
 
-**Formulas** use the web app's own renderer. `public/vendor/katex.min.js`, `katex.min.css` and `fonts/*.woff2` are copied into the assets the same way, and text that contains a formula is laid out by KaTeX (HTML output) in a small web view, by `app/src/main/assets/math.js`. A display formula shrinks to fit and then wraps at operators, since the web view takes no touches. Text without one, which is nearly all of it, is ordinary Compose text.
+**Formulas** use the web app's own renderer. `public/vendor/katex.min.js`, `katex.min.css` and `fonts/*.woff2` are copied into the assets the same way, and text that contains a formula is laid out by KaTeX (HTML output) in a small web view, by `app/src/main/assets/math.js`. A formula on its own line shrinks to 80% if that keeps it on one line, and otherwise wraps at its operators, since the web view takes no touches. Text without one, which is nearly all of it, is ordinary Compose text.
 
 **Question diagrams** are SVG that a model drew and the Worker sanitised. The app shows them as an image in a web view with JavaScript off and network loads blocked, as the web app does with `<img>`.
 
@@ -169,7 +169,7 @@ node scripts/marketing/build.mjs --android android/build/walkthrough
 
 With `CS_KEY_URL` set, the walkthrough asks the helper for the right answer to each question, and still gets one recall question and one course question wrong on purpose. The helper only reads the local demo database; the Worker has nothing like it. `scripts/marketing/build.mjs` puts each `store-…` capture under its headline at 1080 × 1920, and also draws the feature graphic. Use a throwaway `USER_NAME` for the demo server, since the You screen shows it.
 
-To look at every kind of math question, make the demo data with `--math clean`. The walkthrough then answers one question of the "Algorithms and math" course, and with `CS_MATH_GALLERY=1` it does nothing else: it captures all 22 questions and their verdicts as `math-NN-stem` and `math-NN-verdict`.
+To look at every kind of math question, make the demo data with `--math clean`. The walkthrough then answers one question of the "Algorithms and math" course, and with `CS_MATH_GALLERY=1` it does nothing else: it captures all 23 questions and their verdicts as `math-NN-stem` and `math-NN-verdict`.
 
 ## Launcher icon and splash screen
 

@@ -233,8 +233,8 @@ final class MathTests: XCTestCase {
         XCTAssertEqual(gaps, 6)
         for formula in formulas { XCTAssertLessThanOrEqual(formula.size.width, RichText.narrowestLine) }
         // A short formula stays in one piece.
-        guard case let .line(short)? = RichText.blocks(of: #"\(T(n)=T(n-1)+n\)"#, size: 19).first else { return XCTFail("Expected a line") }
-        XCTAssertEqual(short.count, 1)
+        guard case let .line(short)? = RichText.blocks(of: #"Solve \(T(n)=T(n-1)+n\)"#, size: 19).first else { return XCTFail("Expected a line") }
+        XCTAssertEqual(short.count, 2)
     }
 
     func testAPieceTooWideForAnyLineBecomesABlock() {
@@ -242,6 +242,25 @@ final class MathTests: XCTestCase {
         let blocks = RichText.blocks(of: source, size: 19)
         XCTAssertEqual(blocks.count, 3)
         if blocks.count == 3, case .formula = blocks[1] {} else { XCTFail("The long root did not get its own block") }
+    }
+
+    func testALongDisplayFormulaComesWithPiecesThatFit() {
+        let long = #"\[ 2 \times 32 \times 32 \times 128 \times 2 \times 4096 = 2^{31} \text{ bytes} = 2 \text{ GiB} \]"#
+        for source in [long, "The total is " + long] {
+            guard case let .formula(whole, parts)? = RichText.blocks(of: source, size: 25).last else { return XCTFail("Expected a formula") }
+            XCTAssertGreaterThan(whole.size.width, RichText.narrowestLine)
+            XCTAssertGreaterThan(parts.count, 1)
+            for part in parts { XCTAssertLessThanOrEqual(part.size.width, RichText.narrowestLine) }
+        }
+    }
+
+    func testAnOptionThatIsOneFormulaIsABlock() {
+        // The user's question: these four options used to show their LaTeX.
+        for option in [#"\(\|v\| = \sqrt{v_1^2 + v_2^2 + \dots + v_n^2}\)"#, #"\(\|v\| = |v_1| + |v_2| + \dots + |v_n|\)"#, #"\(\frac{n(n+1)}{2}\)"#] {
+            let blocks = RichText.blocks(of: option, size: 19)
+            guard blocks.count == 1, case let .formula(_, parts) = blocks[0] else { return XCTFail("Expected one formula: \(option)") }
+            XCTAssertFalse(parts.isEmpty)
+        }
     }
 
     func testFormulasGrowWithTheTextSize() {

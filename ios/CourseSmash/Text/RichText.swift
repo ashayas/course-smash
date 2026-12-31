@@ -6,7 +6,8 @@ import UIKit
 /// the same rules as `plainText` and `rich` in the web app.
 ///
 /// A formula in \( \) sits in the line, and a long one is cut at its relations and operators so the line can wrap.
-/// A formula in \[ \] gets a block of its own, centred, which shrinks to fit and then scrolls sideways.
+/// A formula in \[ \] gets a block of its own, centred. It shrinks a little to fit, then wraps onto more lines.
+/// Text that is one formula and nothing else, such as an option, is a block too, on the left.
 struct RichText: View {
     let source: String
     var style: TypeStyle = .body
@@ -22,14 +23,19 @@ struct RichText: View {
     var body: some View {
         let blocks = RichText.blocks(of: source, size: size)
         let spoken = Text(RichText.spoken(source))
-        if blocks.count == 1, case let .line(parts) = blocks[0] {
+        if RichText.isFormula(source), blocks.count == 1, case let .formula(formula, parts) = blocks[0] {
+            MathBlock(formula: formula, parts: parts, centred: false)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spoken)
+                .accessibilityAddTraits(.isStaticText)
+        } else if blocks.count == 1, case let .line(parts) = blocks[0] {
             RichText.text(parts).type(style).accessibilityLabel(spoken)
         } else {
             VStack(alignment: .leading, spacing: size * 0.55) {
                 ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                     switch block {
                     case let .line(parts): RichText.text(parts).type(style).frame(maxWidth: .infinity, alignment: .leading)
-                    case let .formula(formula): MathBlock(formula: formula)
+                    case let .formula(formula, parts): MathBlock(formula: formula, parts: parts)
                     case let .words(words): Text(words).type(style).multilineTextAlignment(.center).frame(maxWidth: .infinity)
                     }
                 }
@@ -101,7 +107,8 @@ struct RichText: View {
 
     enum Block {
         case line([Part])
-        case formula(MathRenderer.Formula)
+        /// The whole formula, and the pieces it is cut into when a line can't hold it.
+        case formula(MathRenderer.Formula, parts: [MathRenderer.Formula])
         /// A display formula that could not be typeset, as plain text.
         case words(String)
     }
@@ -109,7 +116,7 @@ struct RichText: View {
     /// A formula wider than this many times the type size is cut into pieces the line can wrap between.
     static let longFormula: CGFloat = 10
     /// The narrowest line a formula has to fit: an option on a small phone. A piece that can't be cut and is wider
-    /// than this leaves the line for a block of its own, which shrinks and scrolls.
+    /// than this leaves the line for a block of its own.
     static let narrowestLine: CGFloat = 210
 
     @MainActor
@@ -117,6 +124,12 @@ struct RichText: View {
         var blocks: [Block] = []
         var line: [Part] = []
         var afterBlock = false
+
+        // One formula and nothing else has the room for full-size fractions and sums.
+        if isFormula(source), case let .math(tex, _)? = pieces(of: source).first(where: { if case .math = $0 { return true } else { return false } }),
+           let formula = MathRenderer.shared.formula(tex: tex, display: true, size: size) {
+            return [.formula(formula, parts: cut(tex, size: size, display: true))]
+        }
 
         func endLine() {
             if case let .text(text)? = line.last {
@@ -137,7 +150,7 @@ struct RichText: View {
                 afterBlock = false
             case let .math(tex, display: true):
                 endLine()
-                if let formula = MathRenderer.shared.formula(tex: tex, display: true, size: size) { blocks.append(.formula(formula)) }
+                if let formula = MathRenderer.shared.formula(tex: tex, display: true, size: size) { blocks.append(.formula(formula, parts: cut(tex, size: size, display: true))) }
                 else { blocks.append(.words(MathTeX.plain(tex))) }
             case let .math(tex, display: false):
                 guard let whole = MathRenderer.shared.formula(tex: tex, display: false, size: size) else {
@@ -148,7 +161,7 @@ struct RichText: View {
                 let parts = whole.size.width > longFormula * size ? cut(tex, size: size) : [whole]
                 if parts.contains(where: { $0.size.width > narrowestLine }) {
                     endLine()
-                    blocks.append(.formula(whole))
+                    blocks.append(.formula(whole, parts: parts))
                 } else {
                     for (index, part) in parts.enumerated() {
                         if index > 0 { line.append(.gap) }
@@ -165,15 +178,15 @@ struct RichText: View {
     /// A long formula as pieces a line can wrap between. It is cut outside parentheses first, and a piece that is
     /// still long is cut inside them too. If any piece can't be typeset the formula stays whole.
     @MainActor
-    private static func cut(_ tex: String, size: CGFloat) -> [MathRenderer.Formula] {
+    private static func cut(_ tex: String, size: CGFloat, display: Bool = false) -> [MathRenderer.Formula] {
         let renderer = MathRenderer.shared
-        guard let whole = renderer.formula(tex: tex, display: false, size: size) else { return [] }
+        guard let whole = renderer.formula(tex: tex, display: display, size: size) else { return [] }
         var parts: [MathRenderer.Formula] = []
         for piece in MathTeX.pieces(MathTeX.prepare(tex)) {
-            guard let formula = renderer.formula(tex: piece, display: false, size: size) else { return [whole] }
+            guard let formula = renderer.formula(tex: piece, display: display, size: size) else { return [whole] }
             if formula.size.width <= longFormula * size { parts.append(formula); continue }
             for smaller in MathTeX.pieces(piece, keepParentheses: false) {
-                guard let formula = renderer.formula(tex: smaller, display: false, size: size) else { return [whole] }
+                guard let formula = renderer.formula(tex: smaller, display: display, size: size) else { return [whole] }
                 parts.append(formula)
             }
         }
@@ -193,12 +206,33 @@ struct RichText: View {
     }
 }
 
-/// A formula on a line of its own, centred. It shrinks to fit the width, down to 70%, and scrolls sideways beyond that.
+/// A formula on lines of its own. It is shrunk a little when that keeps it on one line. Longer than that, it wraps
+/// between its pieces at full size, so the end of it is never out of sight.
 private struct MathBlock: View {
     let formula: MathRenderer.Formula
+    let parts: [MathRenderer.Formula]
+    var centred = true
 
     var body: some View {
-        ShrinkToFit(natural: formula.size) {
+        ViewThatFits(in: .horizontal) {
+            MathImage(formula: formula, floor: 0.8)
+            FormulaLines(centred: centred) {
+                ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+                    MathImage(formula: part, floor: 0.6).layoutValue(key: Descent.self, value: part.descent)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: centred ? .center : .leading)
+    }
+}
+
+/// One typeset piece, shrunk to the width on offer. A piece that is too wide even at its floor scrolls sideways.
+private struct MathImage: View {
+    let formula: MathRenderer.Formula
+    let floor: CGFloat
+
+    var body: some View {
+        ShrinkToFit(natural: formula.size, floor: floor) {
             GeometryReader { box in
                 ScrollView(.horizontal) {
                     Image(uiImage: formula.image)
@@ -207,32 +241,72 @@ private struct MathBlock: View {
                         .interpolation(.high)
                         .frame(width: formula.size.width * box.size.height / formula.size.height, height: box.size.height)
                 }
-                .scrollIndicators(.hidden)
+                .scrollIndicatorsFlash(onAppear: true)
                 .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                .scrollDisabled(formula.size.width * floor <= box.size.width + 1)
             }
         }
-        .frame(maxWidth: .infinity)
     }
 }
 
 /// Gives its one child the natural size scaled to the width on offer, and never below `floor`. At the floor the
-/// child gets the width there is, and scrolls.
+/// child gets the width there is, and scrolls. Asked for its ideal size, it answers with the smallest it goes.
 private struct ShrinkToFit: Layout {
     let natural: CGSize
-    var floor: CGFloat = 0.7
-
-    private func scale(for width: CGFloat?) -> CGFloat {
-        guard let width, width.isFinite, natural.width > 0 else { return 1 }
-        return min(1, max(floor, width / natural.width))
-    }
+    let floor: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let scale = scale(for: proposal.width)
-        return CGSize(width: min(natural.width * scale, proposal.width ?? .infinity), height: natural.height * scale)
+        guard natural.width > 0, let width = proposal.width else { return CGSize(width: natural.width * floor, height: natural.height * floor) }
+        let scale = min(1, max(floor, width / natural.width))
+        return CGSize(width: min(natural.width * scale, width), height: natural.height * scale)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+private struct Descent: LayoutValueKey { static let defaultValue: CGFloat = 0 }
+
+/// The pieces of a long formula in rows, wrapped like words, each row on one baseline.
+private struct FormulaLines: Layout {
+    let centred: Bool
+    private let gap: CGFloat = 5, leading: CGFloat = 6
+
+    init(centred: Bool) { self.centred = centred }
+
+    private struct Row { var items: [(index: Int, size: CGSize)] = []; var width: CGFloat = 0, ascent: CGFloat = 0, descent: CGFloat = 0 }
+
+    private func rows(_ width: CGFloat, _ subviews: Subviews) -> [Row] {
+        var rows = [Row()]
+        for index in subviews.indices {
+            let size = subviews[index].sizeThatFits(ProposedViewSize(width: width, height: nil))
+            if !rows[rows.count - 1].items.isEmpty, rows[rows.count - 1].width + gap + size.width > width { rows.append(Row()) }
+            let last = rows.count - 1, descent = subviews[index][Descent.self]
+            rows[last].width += size.width + (rows[last].items.isEmpty ? 0 : gap)
+            rows[last].items.append((index, size))
+            rows[last].ascent = max(rows[last].ascent, size.height - descent)
+            rows[last].descent = max(rows[last].descent, descent)
+        }
+        return rows
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = rows(proposal.width ?? .greatestFiniteMagnitude, subviews)
+        return CGSize(width: rows.map(\.width).max() ?? 0, height: rows.reduce(0) { $0 + $1.ascent + $1.descent } + leading * CGFloat(rows.count - 1))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var top = bounds.minY
+        for row in rows(bounds.width + 0.5, subviews) {
+            var x = bounds.minX + (centred ? max(0, (bounds.width - row.width) / 2) : 0)
+            for item in row.items {
+                let y = top + row.ascent + subviews[item.index][Descent.self] - item.size.height
+                subviews[item.index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(item.size))
+                x += item.size.width + gap
+            }
+            top += row.ascent + row.descent + leading
+        }
     }
 }
 
