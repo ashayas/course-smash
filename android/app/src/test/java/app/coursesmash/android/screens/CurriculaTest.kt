@@ -238,6 +238,89 @@ class CurriculaTest {
         assertNull(model.data)
     }
 
+    /** Curriculum 1's change to be the source was sent and lost. Then the learner picks curriculum 2 in the list. */
+    private fun TestScope.choseAnotherAfterALostSave(model: CurriculaModel) {
+        val list = curriculaJson(curriculumJson("1", "One", "a"), curriculumJson("2", "Two", "b"))
+        answer(load(model), list)
+        model.change("1") { it.copy(name = "Uno", daily = true) }
+        model.save("1") {}
+        runCurrent()
+        val lost = worker.take("PUT", "/api/curricula/1")
+        assertBody("""{"name":"Uno","daily":true}""", lost)
+        loseConnection(lost)
+        model.choose("2")
+        runCurrent()
+        answer(worker.take("PUT", "/api/settings"), """{"daily_goal":10,"short_answers":true,"time_zone":"UTC","recall_source":{"id":"2","label":"Two"}}""")
+        answer(worker.take("GET", "/api/curricula"), list)
+    }
+
+    @Test
+    fun `a source picked after a lost save isn't taken back by trying again`() = runTest {
+        val model = model()
+        choseAnotherAfterALostSave(model)
+        assertFalse(model.draft("1").now.daily)
+        model.save("1") {}
+        runCurrent()
+        assertBody("""{"name":"Uno"}""", worker.take("PUT", "/api/curricula/1"))
+    }
+
+    @Test
+    fun `a tick made after picking a source counts`() = runTest {
+        val model = model()
+        choseAnotherAfterALostSave(model)
+        model.change("1") { it.copy(daily = true) }
+        model.save("1") {}
+        runCurrent()
+        assertBody("""{"name":"Uno","daily":true}""", worker.take("PUT", "/api/curricula/1"))
+    }
+
+    @Test
+    fun `a pick never saved keeps its box when a source is picked`() = runTest {
+        val model = model()
+        model.change(NEW) { it.copy(daily = true) }
+        choseAnotherAfterALostSave(model)
+        assertTrue(model.draft(NEW).now.daily)
+    }
+
+    @Test
+    fun `a source that couldn't be picked changes no draft`() = runTest {
+        val model = model()
+        answer(load(model), curriculaJson(curriculumJson("1", "One", "a"), curriculumJson("2", "Two", "b")))
+        model.change("1") { it.copy(daily = true) }
+        model.choose("2")
+        runCurrent()
+        loseConnection(worker.take("PUT", "/api/settings"))
+        assertTrue(model.draft("1").now.daily)
+    }
+
+    @Test
+    fun `only one recall starts while a new pick is being saved for one`() = runTest {
+        val model = model()
+        answer(load(model), curriculaJson(curriculumJson("2", "Two", "b")))
+        model.toggle(NEW, listOf("a"))
+        model.change(NEW) { it.copy(name = "First") }
+        model.recallPicked()
+        runCurrent()
+        val slow = worker.take("POST", "/api/curricula")
+        model.recallNow("2")
+        model.carryOn("s")
+        runCurrent()
+        assertTrue(worker.waiting.none { it.path == "/api/recall/session" })
+        answer(slow, curriculaJson(curriculumJson("1", "First", "a"), curriculumJson("2", "Two", "b"), saved = "1"), 201)
+        assertBody("""{"curriculum_id":"1"}""", worker.take("POST", "/api/recall/session"))
+    }
+
+    @Test
+    fun `every failed refresh is read out`() = runTest {
+        val model = model()
+        answer(load(model), curriculaJson())
+        repeat(2) {
+            model.notice = null // the screen clears it once it has been read out
+            loseConnection(load(model))
+            assertTrue(model.notice!!.startsWith(CurriculaModel.OUT_OF_DATE))
+        }
+    }
+
     @Test
     fun `a failed refresh keeps the list and says so`() = runTest {
         val model = model()

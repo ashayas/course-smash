@@ -150,13 +150,13 @@ private fun LazyListScope.notRefreshed(model: AppModel) {
     item("not-refreshed") {
         val scope = rememberCoroutineScope()
         Column(Modifier.padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            ErrorText("This list may be out of date. $failure", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, tag = "curricula-stale")
+            ErrorText("${CurriculaModel.OUT_OF_DATE} $failure", tag = "curricula-stale")
             PillButton("Try again", { scope.launch { model.curricula.load() } }, kind = Pill.Quiet, tag = "try-again")
         }
     }
 }
 
-/** Reads out what a change did, once, on whatever screen the learner is on by then. */
+/** Reads out what a change did, or what went wrong, once, on whatever screen the learner is on by then. */
 @Composable
 fun Announce(curricula: CurriculaModel) {
     val view = LocalView.current
@@ -197,7 +197,7 @@ private fun ListRow(title: String, note: String, tag: String, next: @Composable 
 @Composable
 private fun UnfinishedRow(model: AppModel, unfinished: UnfinishedRecall) {
     ListRow(unfinished.label, "Recall you started today · ${unfinished.left}", tag = "unfinished-recall") {
-        Chip("Carry on", { model.curricula.carryOn(unfinished.session) }, minHeight = 48.dp, enabled = !model.recall.busy, onInk = true, tag = "carry-on")
+        Chip("Carry on", { model.curricula.carryOn(unfinished.session) }, minHeight = 48.dp, enabled = !model.recall.busy && !model.curricula.saving, onInk = true, tag = "carry-on")
     }
 }
 
@@ -239,8 +239,8 @@ private fun CurriculumRow(model: AppModel, curriculum: Curriculum) {
 @Composable
 private fun Failed(model: AppModel, place: String) {
     val failure = model.curricula.failure?.takeIf { it.place == place } ?: return
-    Column {
-        ErrorText(failure.message, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, tag = "curricula-error")
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ErrorText(failure.message, tag = "curricula-error")
         CarryOnWith(model, failure.next)
     }
 }

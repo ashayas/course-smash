@@ -804,7 +804,7 @@ class WalkthroughTest {
 
         // Today draws from it.
         press("tab-today")
-        rule.waitUntil(30_000) { exists("recall-source-label") && text("recall-source-label") == name }
+        rule.waitUntil(30_000) { recallingFrom() == name }
         Thread.sleep(1500)
         shot("today-curriculum")
 
@@ -888,8 +888,11 @@ class WalkthroughTest {
         }
 
         press("tab-today")
-        rule.waitUntil(30_000) { exists("recall-source-label") && text("recall-source-label") == before }
+        rule.waitUntil(30_000) { recallingFrom() == before }
     }
+
+    /** What Today says it draws from, or null while it isn't there. The words are inside a row that is one button. */
+    private fun recallingFrom() = if (exists("recall-source")) text("recall-source-label") else null
 
     private fun openCurricula() {
         tap("recall-source")

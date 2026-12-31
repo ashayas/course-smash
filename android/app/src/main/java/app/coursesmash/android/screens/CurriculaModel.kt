@@ -101,7 +101,10 @@ class CurriculaModel(private val api: ApiClient, private val scope: CoroutineSco
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            if (mine == changes) loadError = messageOf(failure)
+            if (mine != changes) return
+            loadError = messageOf(failure)
+            // Said every time, since the message may be on screen already.
+            if (data != null) notice = "$OUT_OF_DATE ${messageOf(failure)}"
         }
     }
 
@@ -142,6 +145,12 @@ class CurriculaModel(private val api: ApiClient, private val scope: CoroutineSco
     /** Makes daily recall draw from this curriculum, or from all courses when `id` is null. */
     fun choose(id: String?) = run(LIST) {
         val label = api.chooseSource(id).recallSource?.label
+        // The newest choice wins: a save from before it, tried again, must not take daily recall back.
+        for ((key, draft) in drafts.toMap()) {
+            if (draft.id == null) continue
+            val daily = draft.id == id
+            drafts[key] = draft.copy(now = draft.now.copy(daily = daily), base = draft.base.copy(daily = daily), sent = draft.sent - Field.Daily)
+        }
         if (label != null) notice = "Daily recall draws from $label."
         load()
     }
@@ -172,12 +181,14 @@ class CurriculaModel(private val api: ApiClient, private val scope: CoroutineSco
 
     /** Starts a session on a saved curriculum. */
     fun recallNow(id: String) {
+        if (saving || recall.busy) return
         failure = null
         recall.start({ api.recallCurriculum(id) }) { fail(LIST, it) }
     }
 
     /** Carries on with the session at the top of the list. */
     fun carryOn(session: String) {
+        if (saving || recall.busy) return
         failure = null
         recall.start({ api.resumeRecall(session) }) { fail(LIST, it) }
     }
@@ -274,7 +285,8 @@ class CurriculaModel(private val api: ApiClient, private val scope: CoroutineSco
         return when {
             draft.now == unsure.sent -> draft.copy(now = stored, base = stored, id = made.id, unsure = null)
             draft.left -> Draft(draft.now)
-            else -> draft.copy(base = stored, id = made.id, unsure = null)
+            // Its place as the source can have been given away since, so that follows unless the learner changed it.
+            else -> draft.copy(now = if (draft.now.daily == unsure.sent.daily) draft.now.copy(daily = stored.daily) else draft.now, base = stored, id = made.id, unsure = null)
         }
     }
 
@@ -317,6 +329,7 @@ class CurriculaModel(private val api: ApiClient, private val scope: CoroutineSco
 
     private fun fail(place: String, error: Throwable) {
         failure = Failure(place, messageOf(error), (error as? ApiException)?.next)
+        notice = messageOf(error)
     }
 
     /** One change at a time. Today follows, since any of them can change what it asks. */
@@ -342,5 +355,6 @@ class CurriculaModel(private val api: ApiClient, private val scope: CoroutineSco
         const val NEW = "new"
         const val ALL = "all"
         const val LIST = "list"
+        const val OUT_OF_DATE = "This list may be out of date."
     }
 }
