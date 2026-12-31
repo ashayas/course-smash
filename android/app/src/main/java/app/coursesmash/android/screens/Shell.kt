@@ -67,6 +67,8 @@ fun Shell(model: AppModel) {
         if (!recall.inSession) recall.refresh()
     }
 
+    Announce(model.curricula)
+
     Column(Modifier.fillMaxSize().background(Theme.Ink)) {
         if (recall.inSession) {
             RecallScreen(model)
@@ -79,6 +81,8 @@ fun Shell(model: AppModel) {
                 is Route.Course -> key(top) { CourseScreen(model, top.id) }
                 is Route.LibraryCourse -> key(top) { LibraryCourseScreen(model, top.id) }
                 Route.Stats -> StatsScreen(model)
+                Route.Curricula -> CurriculaScreen(model)
+                is Route.EditCurriculum -> key(top) { EditCurriculumScreen(model, top) }
                 null -> key(model.tab) {
                     when (model.tab) {
                         Tab.Today -> TodayScreen(model)

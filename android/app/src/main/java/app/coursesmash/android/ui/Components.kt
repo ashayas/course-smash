@@ -121,17 +121,27 @@ fun LinkButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
     }
 }
 
-/** A pill chip on ink, or yellow when it is the selected one. */
+/** A pill chip on ink, or yellow when it is the selected one. `onInk` is for a chip that sits on ink itself. */
 @Composable
-fun Chip(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, on: Boolean = false, minHeight: Dp = 44.dp, tag: String? = null) {
+fun Chip(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    on: Boolean = false,
+    minHeight: Dp = 44.dp,
+    enabled: Boolean = true,
+    onInk: Boolean = false,
+    tag: String? = null,
+) {
     val source = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
             .tag(tag)
             .lift(source, 2.dp)
+            .alpha(if (enabled) 1f else 0.45f)
             .clip(CircleShape)
-            .background(if (on) Theme.Yellow else Theme.Ink)
-            .clickable(source, indication = null, role = Role.Button, onClick = onClick)
+            .background(if (on) Theme.Yellow else if (onInk) Theme.Surface else Theme.Ink)
+            .clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .heightIn(min = minHeight)
             .padding(horizontal = 18.dp, vertical = 8.dp),
         contentAlignment = Alignment.CenterStart,

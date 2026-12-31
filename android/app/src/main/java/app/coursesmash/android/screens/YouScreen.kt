@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -45,6 +44,8 @@ import app.coursesmash.android.ui.Chip
 import app.coursesmash.android.ui.ErrorText
 import app.coursesmash.android.ui.LinkButton
 import app.coursesmash.android.ui.LocalStill
+import app.coursesmash.android.ui.Pill
+import app.coursesmash.android.ui.PillButton
 import app.coursesmash.android.ui.T
 import app.coursesmash.android.ui.Theme
 import app.coursesmash.android.ui.TypeStyle
@@ -67,7 +68,6 @@ fun YouScreen(model: AppModel) {
     val scope = rememberCoroutineScope()
     val links = LocalUriHandler.current
     val streak = model.recall.streak
-    val list = rememberLazyListState()
 
     LaunchedEffect(Unit) {
         try {
@@ -77,13 +77,6 @@ fun YouScreen(model: AppModel) {
         } catch (failure: Exception) {
             error = messageOf(failure)
         }
-    }
-
-    // From Today's "Choose courses": once the settings are in, bring the courses card to the top.
-    LaunchedEffect(settings != null, model.showRecallCourses) {
-        if (settings == null || !model.showRecallCourses) return@LaunchedEffect
-        model.showRecallCourses = false
-        list.animateScrollToItem(recallCoursesIndex(streak != null))
     }
 
     fun save(dailyGoal: Int? = null, shortAnswers: Boolean? = null, recallCourses: Map<String, Boolean>? = null) {
@@ -101,7 +94,7 @@ fun YouScreen(model: AppModel) {
         }
     }
 
-    Page(list, footer = false) {
+    Page(footer = false) {
         item("head") {
             Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 T("You", TypeStyle.PageTitle, Modifier.weight(1f).testTag("you-title"), heading = true)
@@ -147,8 +140,25 @@ fun YouScreen(model: AppModel) {
             }
         }
         val courses = settings?.recallCourses.orEmpty()
-        if (courses.isNotEmpty()) {
-            // Keep recallCoursesIndex in step with the items above this one.
+        val source = settings?.recallSource
+        if (courses.isNotEmpty() && source != null) {
+            item("recall-source") {
+                CardColumn(Modifier.padding(top = Theme.Gap).testTag("source-card"), padding = 18.dp) {
+                    T("What daily recall draws from", TypeStyle.CardTitle, Modifier.padding(bottom = 6.dp), heading = true)
+                    T("All your courses, or a curriculum: a set of courses you pick.", TypeStyle.Small, color = Theme.Muted)
+                    FlowRow(
+                        Modifier.fillMaxWidth().padding(top = 16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        T(plain(source.label), TypeStyle.SmallMedium, Modifier.padding(end = 16.dp).testTag("source-label"))
+                        PillButton("Change", { model.open(Route.Curricula) }, kind = Pill.Ink, tag = "change-source")
+                    }
+                }
+            }
+        } else if (courses.isNotEmpty()) {
+            // An older Worker has no curricula, so each course keeps its switch.
             item("recall-courses") {
                 CardColumn(Modifier.padding(top = Theme.Gap).testTag("recall-courses"), padding = 18.dp) {
                     T("Courses in daily recall", TypeStyle.CardTitle, Modifier.padding(bottom = 6.dp), heading = true)
@@ -196,9 +206,6 @@ private fun SettingRow(label: String, modifier: Modifier = Modifier, value: @Com
         value()
     }
 }
-
-/** Where the courses card is in You's list: after the heading, the streak when there is one, Stats and the settings. */
-private fun recallCoursesIndex(hasStreak: Boolean) = if (hasStreak) 4 else 3
 
 /**
  * An on or off switch drawn by the app: an ink track that turns yellow, like a window with its light on.

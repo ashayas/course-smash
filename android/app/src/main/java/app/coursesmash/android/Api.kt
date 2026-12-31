@@ -5,7 +5,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNamingStrategy
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.IOException
@@ -15,7 +19,13 @@ import java.net.URLEncoder
 import java.time.ZoneId
 
 /** A failure the learner can read. The message comes from the Worker when it sent one. */
-class ApiException(override val message: String, val status: Int = 0) : Exception(message) {
+class ApiException(
+    override val message: String,
+    /** The HTTP status, or 0 when no answer came back. */
+    val status: Int = 0,
+    /** The course to carry on with, when recall can't start because nothing has been passed. */
+    val next: NextCourse? = null,
+) : Exception(message) {
     companion object {
         const val GENERIC = "Something went wrong. Try again."
         const val OFFLINE = "Can't reach Course Smash. Check your connection and try again."
@@ -49,16 +59,16 @@ class ApiClient(val baseUrl: String) {
         val (status, text) = response
         // Advancing a course reports its outcome in the body even when the status is an error.
         val lenient = path.endsWith("/advance")
-        if (status !in 200..299 && !lenient) throw ApiException(errorIn(text) ?: ApiException.GENERIC, status)
+        if (status !in 200..299 && !lenient) errorBody(text).let { throw ApiException(it?.error ?: ApiException.GENERIC, status, it?.next) }
         return try {
             json.decodeFromString<T>(text)
         } catch (error: Exception) {
             if (BuildConfig.DEBUG) android.util.Log.w("CourseSmash", "Could not read the response from $path", error)
-            throw ApiException((if (lenient) errorIn(text) else null) ?: ApiException.GENERIC, status)
+            throw ApiException((if (lenient) errorBody(text)?.error else null) ?: ApiException.GENERIC, status)
         }
     }
 
-    fun errorIn(text: String): String? = runCatching { json.decodeFromString<ErrorBody>(text).error }.getOrNull()
+    fun errorBody(text: String): ErrorBody? = runCatching { json.decodeFromString<ErrorBody>(text) }.getOrNull()
 
     suspend fun request(method: String, path: String, query: Map<String, String>, body: String?, authorized: Boolean): Pair<Int, String> {
         val bearer = if (authorized) token() else null
@@ -105,7 +115,7 @@ class ApiClient(val baseUrl: String) {
 
     suspend fun skipRecall(id: String): RecallUpdate = send("POST", "/api/recall/$id/skip")
 
-    /** Adds five questions to today's set, or to a course's session when `session` is its id. */
+    /** Adds five questions to today's set, or to a session when `session` is its id. */
     suspend fun moreRecall(session: String? = null): RecallUpdate =
         send("POST", "/api/recall/more", session?.let { buildJsonObject { put("session", it) }.toString() })
 
@@ -125,6 +135,35 @@ class ApiClient(val baseUrl: String) {
             if (recallCourses != null) put("recall_courses", buildJsonObject { recallCourses.forEach { (id, on) -> put(id, on) } })
         }.toString())
 
+    // Curricula: sets of the learner's courses to recall together.
+
+    suspend fun curricula(): Curricula = get("/api/curricula")
+
+    /** Makes a curriculum, or changes the one with this `id`. `daily` is left out when it hasn't changed, so saving can't undo a choice made elsewhere. */
+    suspend fun saveCurriculum(id: String?, name: String, courseIds: Collection<String>, daily: Boolean?): Curricula =
+        send(if (id == null) "POST" else "PUT", if (id == null) "/api/curricula" else "/api/curricula/$id", buildJsonObject {
+            put("name", name)
+            put("course_ids", array(courseIds))
+            if (daily != null) put("daily", daily)
+        }.toString())
+
+    suspend fun deleteCurriculum(id: String): Curricula = send("DELETE", "/api/curricula/$id")
+
+    /** Chooses what daily recall draws from: a curriculum's id, or null for all the learner's courses. */
+    suspend fun chooseSource(id: String?): Settings =
+        send("PUT", "/api/settings", buildJsonObject { put("recall_source", id?.let(::JsonPrimitive) ?: JsonNull) }.toString())
+
+    suspend fun recallCurriculum(id: String): RecallUpdate = startSession(buildJsonObject { put("curriculum_id", id) })
+
+    suspend fun recallCourses(ids: Collection<String>): RecallUpdate = startSession(buildJsonObject { put("course_ids", array(ids)) })
+
+    /** Carries on with a session started earlier today. */
+    suspend fun resumeRecall(session: String): RecallUpdate = startSession(buildJsonObject { put("session", session) })
+
+    private suspend fun startSession(target: JsonObject): RecallUpdate = send("POST", "/api/recall/session", target.toString())
+
+    private fun array(ids: Collection<String>) = JsonArray(ids.map(::JsonPrimitive))
+
     @Serializable
-    data class ErrorBody(val error: String? = null)
+    data class ErrorBody(val error: String? = null, val next: NextCourse? = null)
 }
