@@ -145,10 +145,15 @@ export async function countDay(env: Env, learner: Learner, day: string) {
   let met = answered >= DAY_GOAL;
   if (!met && answered > 0) {
     // A short recall set, finished, is a full day for a learner who doesn't have five questions to answer yet.
-    // Questions set aside by a change of source ('ready') are still theirs to answer, so they keep the day open.
-    const set = await env.DB.prepare("SELECT COUNT(*) AS total, COALESCE(SUM(status IN ('set', 'ready')), 0) AS open FROM recall_questions WHERE owner = ? AND day = ? AND session_id IS NULL")
-      .bind(learner.owner, day).first<{ total: number; open: number }>();
-    met = Boolean(set && set.total > 0 && set.total < DAY_GOAL && !set.open);
+    // After a change of source has set questions aside ('ready'), something from the new source has to be answered:
+    // changing to one with nothing to ask doesn't finish a set. `chosen` is empty when all courses are the source.
+    const set = await env.DB.prepare(
+      `WITH chosen AS (SELECT cc.course_id FROM learners l JOIN curriculum_courses cc ON cc.curriculum_id = l.curriculum_id WHERE l.owner = ?)
+       SELECT COALESCE(SUM(r.status != 'ready'), 0) AS total, COALESCE(SUM(r.status = 'set'), 0) AS open, COALESCE(SUM(r.status = 'ready'), 0) AS aside,
+         COALESCE(SUM(r.status = 'answered' AND CASE WHEN EXISTS (SELECT 1 FROM chosen) THEN r.course_id IN (SELECT course_id FROM chosen) ELSE c.in_recall END), 0) AS own
+       FROM recall_questions r JOIN courses c ON c.id = r.course_id WHERE r.owner = ? AND r.day = ? AND r.session_id IS NULL`,
+    ).bind(learner.owner, learner.owner, day).first<{ total: number; open: number; aside: number; own: number }>();
+    met = Boolean(set && set.total > 0 && set.total < DAY_GOAL && !set.open && (!set.aside || set.own));
   }
   if (!met) return;
   const { meta } = await env.DB.prepare("UPDATE learner_days SET counted = 1 WHERE owner = ? AND day = ? AND counted = 0").bind(learner.owner, day).run();

@@ -791,9 +791,15 @@ function drawToday(data, token, view = {}) {
   const lead = view.session ? null : recall.status === "empty" ? streak.label : [recall.lead, recall.status !== "ready" && streak.rest_label ? `${streak.rest_label}.` : null].filter(Boolean).join(" ");
   const head = h("header", { class: "course-head" },
     h("div", {}, h("h1", {}, asking || finished ? "Daily recall" : "Today"), lead ? h("p", {}, lead) : null),
-    view.session || !data.continue && recall.status === "empty" ? null : h("div", { class: "today-actions" }, sourceLinkCard(recall.source), restore));
+    view.session || !data.continue && !data.unfinished && recall.status === "empty" ? null : h("div", { class: "today-actions" }, sourceLinkCard(recall.source), restore));
 
   let main, side;
+  const carryOn = () => {
+    const error = h("p", { class: "error-text", role: "alert", hidden: true });
+    const fail = (e) => { error.textContent = e.message; error.hidden = false; };
+    return data.unfinished && [error, h("div", { class: "actions" },
+      h("button", { class: "button", type: "button", onclick: (event) => startCurriculum({ session: data.unfinished.session }, event.currentTarget, fail) }, "Carry on"))];
+  };
   if (view.verdict) main = recallVerdict(data, token, view.verdict);
   else if (finished) main = recallDone(data, token);
   else if (asking) main = recallQuestion(data, token, Boolean(view.session));
@@ -807,9 +813,8 @@ function drawToday(data, token, view = {}) {
       recall.off
         ? h("section", { class: "card" }, h("h2", { class: "card-title" }, "Daily recall is off"), h("p", { class: "muted" }, recall.lead),
           h("div", { class: "actions" }, h("a", { class: "button", href: "#/curricula" }, "Choose courses")))
-        : recall.status === "empty" && data.continue ? h("section", { class: "card" }, h("h2", { class: "card-title" }, data.unfinished ? "Recall in progress" : "Recall starts soon"), h("p", { class: "muted" }, recall.lead),
-          data.unfinished ? h("div", { class: "actions" }, h("button", { class: "button", type: "button", onclick: (event) => startCurriculum({ session: data.unfinished.session }, event.currentTarget, (e) => { live.textContent = e.message; }) }, "Carry on")) : null) : null,
-      data.continue ? null : h("section", { class: "card" },
+        : recall.status === "empty" && (data.continue || data.unfinished) ? h("section", { class: "card" }, h("h2", { class: "card-title" }, data.unfinished ? "Recall in progress" : "Recall starts soon"), h("p", { class: "muted" }, recall.lead), carryOn()) : null,
+      data.continue || data.unfinished ? null : h("section", { class: "card" },
         h("h2", { class: "card-title" }, "Start your first course"),
         h("p", { class: "muted" }, "Say what you want to learn, or pick a ready-made course. Questions you get right come back here a few days later."),
         h("div", { class: "actions" }, h("a", { class: "button", href: "#/courses" }, "Plan a course"), h("a", { class: "button button-ink", href: "#/library" }, "Browse the library"))),
@@ -1029,8 +1034,7 @@ async function renderCurricula(id = null) {
 }
 
 /** Start a session on a saved curriculum or on picked courses. A 409 with `next` names the course to carry on with. */
-async function startCurriculum(target, button, fail) {
-  const token = renderToken;
+async function startCurriculum(target, button, fail, token = renderToken) {
   button.disabled = true;
   try {
     const state = await api("/api/recall/session", { method: "POST", body: JSON.stringify(target) });
@@ -1154,11 +1158,14 @@ function curriculumPicker(data, token, editing, all, draft) {
   };
   // Kept after the first save, so trying again after an error changes that curriculum instead of adding another.
   let savedId = editing?.id ?? null;
+  let savedDaily = Boolean(editing?.daily);
   const store = async () => {
+    const use = daily.checked;
     const { id } = await api(savedId ? `/api/curricula/${savedId}` : "/api/curricula", {
       method: savedId ? "PUT" : "POST", // Sent only when changed, so saving here can't undo a choice made in another tab.
-      body: JSON.stringify({ name: name.value, course_ids: [...picked], ...(daily.checked === Boolean(editing?.daily) ? {} : { daily: daily.checked }) }),
+      body: JSON.stringify({ name: name.value, course_ids: [...picked], ...(use === savedDaily ? {} : { daily: use }) }),
     });
+    savedDaily = use;
     return (savedId = id);
   };
   const save = act("Save", editing ? "" : "button-ink", async () => {
@@ -1176,7 +1183,8 @@ function curriculumPicker(data, token, editing, all, draft) {
     start = act("Recall now", "", async () => {
       // A name or "Use for daily recall" says to keep it, so it is saved on the way.
       const keep = savedId || name.value.trim() || daily.checked;
-      await startCurriculum(keep ? { curriculum_id: await store() } : { course_ids: [...picked] }, start, fail);
+      const target = keep ? { curriculum_id: await store() } : { course_ids: [...picked] };
+      if (token === renderToken) await startCurriculum(target, start, fail, token); // Not if the learner left while it was saving.
     });
     buttons.push(start);
   }
