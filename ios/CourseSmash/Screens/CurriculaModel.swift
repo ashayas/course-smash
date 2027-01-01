@@ -322,7 +322,8 @@ final class CurriculaModel {
                 // The learner left while it was saving, so it is done with.
                 startOver()
             }
-            if body.daily == true { follow(source: saved.id) }
+            // Ticked or unticked, it is the newest choice. The answer says what recall draws from now.
+            if body.daily != nil { follow(source: saved.list.source.id) }
             return saved.list
         }
         return id

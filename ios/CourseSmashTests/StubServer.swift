@@ -149,7 +149,9 @@ enum Reply {
     /// Courses a and b share a topic, and c is alone in its own.
     static func curricula(_ saved: [[String: Any]] = []) -> [String: Any] {
         func course(_ id: String) -> [String: Any] { ["id": id, "title": "Course \(id)", "included": true, "detail": ""] }
-        return ["source": ["label": "All your courses"], "all": entry(nil, nil, ["a", "b", "c"], daily: true), "curricula": saved,
+        let daily = saved.first { $0["daily"] as? Bool == true }
+        let source = daily.map { ["id": $0["id"]!, "label": $0["label"]!] } ?? ["label": "All your courses"]
+        return ["source": source, "all": entry(nil, nil, ["a", "b", "c"], daily: daily == nil), "curricula": saved,
                 "groups": [["title": "Two", "courses": [course("a"), course("b")]], ["title": "One", "courses": [course("c")]]] as [[String: Any]]]
     }
 

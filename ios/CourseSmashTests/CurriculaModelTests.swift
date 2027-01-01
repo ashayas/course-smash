@@ -251,6 +251,44 @@ final class CurriculaModelTests: XCTestCase {
         XCTAssertFalse(model.draft("k").daily)
     }
 
+    /// Making B the source fails, and then A, which is the source, is unticked.
+    func testUntickingTheSourceWinsOverALostSave() async throws {
+        let b = Reply.entry("b", "B", ["b"])
+        try await load([Reply.entry("a", "A", ["a"], daily: true), b])
+        model.change("b") { $0.name = "Better"; $0.daily = true }
+        try await loseSave("b", "/api/curricula/b")
+        model.change("a") { $0.daily = false }
+        let untick = try await save("a", "PUT", "/api/curricula/a", answer: Reply.saved("a", [Reply.entry("a", "A", ["a"]), b]))
+        XCTAssertEqual(untick as NSDictionary, ["daily": false])
+        XCTAssertFalse(model.draft("b").daily)
+        let retry = try await save("b", "PUT", "/api/curricula/b", answer: Reply.saved("b", [Reply.entry("a", "A", ["a"]), Reply.entry("b", "Better", ["b"])]))
+        XCTAssertEqual(retry as NSDictionary, ["name": "Better"], "The retry took daily recall back")
+    }
+
+    func testAPlainUntickSendsFalseAndGoesBackToAllCourses() async throws {
+        try await load([Reply.entry("a", "A", ["a"], daily: true)])
+        model.change("a") { $0.daily = false }
+        let body = try await save("a", "PUT", "/api/curricula/a", answer: Reply.saved("a", [Reply.entry("a", "A", ["a"])]))
+        XCTAssertEqual(body as NSDictionary, ["daily": false])
+        XCTAssertNil(model.list?.source.id)
+        XCTAssertFalse(model.draft("a").daily)
+        XCTAssertFalse(model.draft("a").changed)
+    }
+
+    /// Unticking one that isn't the source leaves the source as it is, so its box stays ticked.
+    func testAnUntickThatMovesNothingKeepsTheSourceTicked() async throws {
+        let list = [Reply.entry("a", "A", ["a"]), Reply.entry("b", "B", ["b"], daily: true)]
+        try await load(list)
+        model.change("b") { $0.name = "Better" }
+        model.change("a") { $0.daily = true }
+        try await loseSave("a", "/api/curricula/a")
+        model.change("a") { $0.daily = false }
+        let body = try await save("a", "PUT", "/api/curricula/a", answer: Reply.saved("a", list))
+        XCTAssertEqual(body as NSDictionary, ["daily": false])
+        XCTAssertTrue(model.draft("b").daily)
+        XCTAssertFalse(model.draft("b").dailyToSend)
+    }
+
     // MARK: How long a pick lasts
 
     /// "Recall now" with a name: it is saved, and then recall is refused.
