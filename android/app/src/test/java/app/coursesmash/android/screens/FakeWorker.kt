@@ -52,10 +52,10 @@ fun updateJson(question: String?, scope: String = "day") = """{$STREAK,${recall(
 
 fun answerJson(next: String?) = """{"result":{"response":"a","verdict":"correct","feedback":"Yes"},$STREAK,${recall(next, "day")}}"""
 
-/** A list with the courses a, b and c, where a and b share a topic. `saved` is the id a save answers with. */
-fun curriculaJson(vararg curricula: String, saved: String? = null) =
-    """{${if (saved == null) "" else """"id":"$saved","""}"source":{"id":null,"label":"All your courses"},"all":{"label":"All your courses","course_ids":["a","b","c"],"daily":true},""" +
+/** A list with the courses a, b and c, where a and b share a topic. `saved` is the id a save answers with, and `source` the curriculum daily recall draws from. */
+fun curriculaJson(vararg curricula: String, saved: String? = null, source: String? = null) =
+    """{${if (saved == null) "" else """"id":"$saved","""}"source":{"id":${source?.let { "\"$it\"" }},"label":"Source"},"all":{"label":"All your courses","course_ids":["a","b","c"],"daily":${source == null}},""" +
         """"curricula":[${curricula.joinToString(",")}],"groups":[{"title":"One","courses":[{"id":"a","title":"A"},{"id":"b","title":"B"}]},{"title":"Two","courses":[{"id":"c","title":"C"}]}]}"""
 
-fun curriculumJson(id: String, name: String, vararg courses: String) =
-    """{"id":"$id","name":"$name","label":"$name","course_ids":[${courses.joinToString(",") { "\"$it\"" }}],"daily":false}"""
+fun curriculumJson(id: String, name: String, vararg courses: String, daily: Boolean = false) =
+    """{"id":"$id","name":"$name","label":"$name","course_ids":[${courses.joinToString(",") { "\"$it\"" }}],"daily":$daily}"""

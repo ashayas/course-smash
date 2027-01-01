@@ -44,7 +44,7 @@ Sources are under `app/src/main/java/app/coursesmash/android`.
 | `ui/` | The design kit from `DESIGN.md` (colours, type, buttons, cards), formulas and question diagrams |
 | `screens/` | Login, the shell with its tab bar, Today and the recall session, the curricula, the city, library, course and questions, building picker, You, stats |
 | `app/src/test` | Unit tests of the recall and curricula models, with slow, late and lost answers from the Worker: `./gradlew :app:testDebugUnitTest` |
-| `app/src/androidTest` | A walkthrough of every flow, which also takes the screenshots |
+| `app/src/androidTest` | A walkthrough of every flow, which also takes the screenshots, and `CurriculaRetryTest`: "Try again" and a late save on the curricula screens, against a slow server inside the test |
 
 **Tabs and back.** The tab bar is drawn by the app (`screens/Shell.kt`): Today, City, Library and You, and the app opens on Today. A course, a library course page or Stats opens on top of the tab it came from, with a back control, and the bar stays. A recall session covers the whole screen and hides the bar. System back leaves a session or a pushed screen first, then goes to Today, and from Today it leaves the app.
 

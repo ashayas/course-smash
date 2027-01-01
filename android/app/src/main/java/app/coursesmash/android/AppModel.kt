@@ -78,9 +78,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         (path.removeLastOrNull() as? Route.EditCurriculum)?.let { curricula.forget(it.id) }
     }
 
-    /** Back from this screen, unless the learner has already left it. */
+    /**
+     * Back from this screen, unless the learner has already left it. Every visit has its own `Route`, so a save that
+     * is answered late doesn't close a later visit to the same screen: that one is equal, but not the same.
+     */
     fun leave(route: Route) {
-        if (path.lastOrNull() == route) back()
+        if (path.lastOrNull() === route) back()
     }
 
     /** Carries on with the session Today shows. It belongs to the curricula, so that is where closing it goes. */

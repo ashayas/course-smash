@@ -196,17 +196,36 @@ class CurriculaTest {
     }
 
     @Test
-    fun `a save whose answer was lost isn't made twice`() = runTest {
+    fun `one just like a lost new curriculum is never changed in its place`() = runTest {
+        val model = model()
+        answer(load(model), curriculaJson())
+        model.toggle(NEW, listOf("a"))
+        model.change(NEW) { it.copy(name = "Mine") }
+        model.save(NEW) {}
+        runCurrent()
+        loseConnection(worker.take("POST", "/api/curricula"))
+        // It never arrived, and another device has made one with the same name and courses.
+        answer(load(model), curriculaJson(curriculumJson("1", "Mine", "a")))
+        assertNull(model.draft(NEW).id)
+        model.toggle(NEW, listOf("b"))
+        model.save(NEW) {}
+        runCurrent()
+        assertBody("""{"name":"Mine","course_ids":["a","b"]}""", worker.take("POST", "/api/curricula"))
+        assertTrue("Nothing else is sent", worker.waiting.isEmpty())
+    }
+
+    @Test
+    fun `a new curriculum with no clear answer is sent again as a new one`() = runTest {
         val model = model()
         answer(load(model), curriculaJson())
         model.toggle(NEW, listOf("a"))
         model.save(NEW) {}
         runCurrent()
-        loseConnection(worker.take("POST", "/api/curricula"))
+        answer(worker.take("POST", "/api/curricula"), """{"error":"Try later."}""", 503)
         model.save(NEW) {}
         runCurrent()
-        answer(worker.take("GET", "/api/curricula"), curriculaJson(curriculumJson("1", "", "a")))
-        assertBody("{}", worker.take("PUT", "/api/curricula/1"))
+        assertBody("""{"name":"","course_ids":["a"]}""", worker.take("POST", "/api/curricula"))
+        assertTrue(worker.waiting.isEmpty())
     }
 
     @Test
@@ -262,6 +281,73 @@ class CurriculaTest {
         model.save("1") {}
         runCurrent()
         assertBody("""{"name":"Uno"}""", worker.take("PUT", "/api/curricula/1"))
+    }
+
+    /** Daily recall draws from A. A save that makes B the source, and renames it, was sent and lost. */
+    private fun TestScope.lostMakingBTheSource(model: CurriculaModel) {
+        answer(load(model), curriculaJson(curriculumJson("A", "A", "a", daily = true), curriculumJson("B", "B", "b"), source = "A"))
+        model.change("B") { it.copy(name = "Bee", daily = true) }
+        model.save("B") {}
+        runCurrent()
+        val lost = worker.take("PUT", "/api/curricula/B")
+        assertBody("""{"name":"Bee","daily":true}""", lost)
+        loseConnection(lost)
+    }
+
+    private fun TestScope.assertTryingBAgainSends(expected: String, model: CurriculaModel) {
+        model.save("B") {}
+        runCurrent()
+        assertBody(expected, worker.take("PUT", "/api/curricula/B"))
+    }
+
+    @Test
+    fun `unticking the source in a later save isn't undone by trying an older one again`() = runTest {
+        val model = model()
+        lostMakingBTheSource(model)
+        model.change("A") { it.copy(daily = false) }
+        model.save("A") {}
+        runCurrent()
+        val untick = worker.take("PUT", "/api/curricula/A")
+        assertBody("""{"daily":false}""", untick)
+        answer(untick, curriculaJson(curriculumJson("A", "A", "a"), curriculumJson("B", "B", "b"), saved = "A"))
+        assertFalse(model.draft("B").now.daily)
+        assertTryingBAgainSends("""{"name":"Bee"}""", model)
+    }
+
+    @Test
+    fun `a source ticked in a later save isn't taken back by trying an older one again`() = runTest {
+        val model = model()
+        lostMakingBTheSource(model)
+        model.change(NEW) { it.copy(picked = setOf("c"), daily = true) }
+        model.save(NEW) {}
+        runCurrent()
+        val tick = worker.take("POST", "/api/curricula")
+        assertBody("""{"name":"","course_ids":["c"],"daily":true}""", tick)
+        answer(tick, curriculaJson(curriculumJson("A", "A", "a"), curriculumJson("B", "B", "b"), curriculumJson("C", "", "c", daily = true), saved = "C", source = "C"), 201)
+        assertFalse(model.draft("B").now.daily)
+        assertTryingBAgainSends("""{"name":"Bee"}""", model)
+    }
+
+    @Test
+    fun `a later save that didn't touch the source leaves an older one as it was`() = runTest {
+        val model = model()
+        lostMakingBTheSource(model)
+        model.change("A") { it.copy(name = "Ay") }
+        model.save("A") {}
+        runCurrent()
+        answer(worker.take("PUT", "/api/curricula/A"), curriculaJson(curriculumJson("A", "Ay", "a", daily = true), curriculumJson("B", "B", "b"), saved = "A", source = "A"))
+        assertTryingBAgainSends("""{"name":"Bee","daily":true}""", model)
+    }
+
+    @Test
+    fun `a later save that failed leaves an older one as it was`() = runTest {
+        val model = model()
+        lostMakingBTheSource(model)
+        model.change("A") { it.copy(daily = false) }
+        model.save("A") {}
+        runCurrent()
+        loseConnection(worker.take("PUT", "/api/curricula/A"))
+        assertTryingBAgainSends("""{"name":"Bee","daily":true}""", model)
     }
 
     @Test
@@ -330,6 +416,96 @@ class CurriculaTest {
         assertEquals(1, model.data?.curricula?.size)
         answer(load(model), curriculaJson())
         assertNull(model.loadError)
+    }
+
+    @Test
+    fun `trying again keeps the warning until the newer list is here`() = runTest {
+        val model = model()
+        answer(load(model), curriculaJson(curriculumJson("1", "Old", "a")))
+        loseConnection(load(model))
+        model.retry()
+        runCurrent()
+        assertTrue(model.retrying)
+        assertNotNull("The old list looks current", model.loadError)
+        assertEquals("Old", model.data?.curricula?.single()?.name)
+        answer(worker.take("GET", "/api/curricula"), curriculaJson(curriculumJson("1", "New", "a")))
+        assertEquals("New", model.data?.curricula?.single()?.name)
+        assertNull(model.loadError)
+        assertFalse(model.retrying)
+    }
+
+    @Test
+    fun `trying again outlives the screen it was asked for on`() = runTest {
+        val model = model()
+        answer(load(model), curriculaJson(curriculumJson("1", "Old", "a")))
+        val screen = backgroundScope.launch { model.open() }
+        runCurrent()
+        loseConnection(worker.take("GET", "/api/curricula"))
+        model.retry()
+        runCurrent()
+        screen.cancel()
+        runCurrent()
+        answer(worker.take("GET", "/api/curricula"), curriculaJson(curriculumJson("1", "New", "a")))
+        assertEquals("New", model.data?.curricula?.single()?.name)
+    }
+
+    @Test
+    fun `every failed try is said again and leaves the way to try once more`() = runTest {
+        val model = model()
+        answer(load(model), curriculaJson(curriculumJson("1", "Old", "a")))
+        loseConnection(load(model))
+        repeat(2) {
+            model.notice = null // the screen clears it once it has been read out
+            model.retry()
+            model.retry() // a second tap sends nothing
+            runCurrent()
+            loseConnection(worker.take("GET", "/api/curricula"))
+            assertTrue(worker.waiting.isEmpty())
+            assertTrue(model.notice!!.startsWith(CurriculaModel.OUT_OF_DATE))
+            assertNotNull(model.loadError)
+            assertFalse(model.retrying)
+        }
+    }
+
+    @Test
+    fun `leaving while the list is being read again keeps the warning`() = runTest {
+        val model = model()
+        answer(load(model), curriculaJson(curriculumJson("1", "Old", "a")))
+        loseConnection(load(model))
+        val screen = backgroundScope.launch { model.open() }
+        runCurrent()
+        screen.cancel()
+        runCurrent()
+        assertNotNull(model.loadError)
+    }
+
+    @Test
+    fun `a first list that can't be read is said each time`() = runTest {
+        val model = model()
+        loseConnection(load(model))
+        assertNotNull(model.notice)
+        model.notice = null
+        model.retry()
+        runCurrent()
+        assertNull("The working panel takes the error's place", model.loadError)
+        loseConnection(worker.take("GET", "/api/curricula"))
+        assertNotNull(model.loadError)
+        assertNotNull(model.notice)
+    }
+
+    @Test
+    fun `signing out drops a try on its way`() = runTest {
+        val model = model()
+        answer(load(model), curriculaJson(curriculumJson("1", "Old", "a")))
+        loseConnection(load(model))
+        model.retry()
+        runCurrent()
+        val late = worker.take("GET", "/api/curricula")
+        model.reset()
+        answer(late, curriculaJson(curriculumJson("1", "Old", "a")))
+        assertNull(model.data)
+        assertNull(model.loadError)
+        assertFalse(model.retrying)
     }
 
     @Test
