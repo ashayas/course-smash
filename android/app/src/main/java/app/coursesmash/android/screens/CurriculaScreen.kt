@@ -23,7 +23,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,7 +66,6 @@ import app.coursesmash.android.ui.inset
 import app.coursesmash.android.ui.plain
 import app.coursesmash.android.ui.plural
 import app.coursesmash.android.ui.tag
-import kotlinx.coroutines.launch
 
 private const val MAX_NAME = 60
 private val TickShape = RoundedCornerShape(9.dp)
@@ -134,24 +132,23 @@ fun EditCurriculumScreen(model: AppModel, route: Route.EditCurriculum) {
 }
 
 private fun LazyListScope.opening(model: AppModel) = item("opening") {
-    val scope = rememberCoroutineScope()
     val failure = model.curricula.loadError
     if (failure == null) WorkingPanel(model, "Gathering your courses") else {
         Column(Modifier.padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             ErrorText(failure)
-            PillButton("Try again", { scope.launch { model.curricula.load() } }, tag = "try-again")
+            PillButton("Try again", { model.curricula.retry() }, tag = "try-again")
         }
     }
 }
 
-/** The list on screen is from before, because reading it again failed. */
+/** The list on screen is from before, because reading it again failed. This stays until a newer list has arrived. */
 private fun LazyListScope.notRefreshed(model: AppModel) {
     val failure = model.curricula.loadError ?: return
     item("not-refreshed") {
-        val scope = rememberCoroutineScope()
+        val retrying = model.curricula.retrying
         Column(Modifier.padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ErrorText("${CurriculaModel.OUT_OF_DATE} $failure", tag = "curricula-stale")
-            PillButton("Try again", { scope.launch { model.curricula.load() } }, kind = Pill.Quiet, tag = "try-again")
+            PillButton(if (retrying) "Trying again..." else "Try again", { model.curricula.retry() }, kind = Pill.Quiet, enabled = !retrying, tag = "try-again")
         }
     }
 }
