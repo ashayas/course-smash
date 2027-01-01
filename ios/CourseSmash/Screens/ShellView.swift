@@ -31,6 +31,8 @@ struct ShellView: View {
                             case let .course(id): CourseScreen(id: id).id(id)
                             case let .libraryCourse(id): LibraryCourseView(id: id).id(id)
                             case .stats: StatsView()
+                            case .curricula: CurriculaView()
+                            case let .curriculum(key): CurriculumEditView(key: key).id(key)
                             }
                         }
                     }
@@ -44,9 +46,11 @@ struct ShellView: View {
         .background(Theme.ink)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
-        .onChange(of: model.path.count) { old, new in
+        .onChange(of: model.path) { old, new in
             // Answers in a course count toward the day, so the streak is read again on the way back.
-            if new < old { Task { await model.today.load() } }
+            if new.count < old.count { Task { await model.today.load() } }
+            // Going back from an edit gives it up, as Close does on the web. Changing tabs keeps it.
+            if case let .curriculum(key) = old.last, new == old.dropLast() { model.curricula.dropEdit(key) }
         }
     }
 }

@@ -23,7 +23,7 @@ import XCTest
 /// Captures whose names start with "store-" are the ones the store screenshots are made from.
 /// An account with a course titled "Algorithms and math" also has its first question answered, for the formulas.
 /// The test answers today's recall set when there is one, and puts the settings it changes back.
-/// It turns one course off for daily recall and back on, recalls one course on its own (one answer, then closes),
+/// It makes a curriculum, uses it for daily recall, recalls it, edits it and deletes it, which puts the source back, recalls one course on its own (one answer, then closes),
 /// starts one library course and one planned course, and deletes both before it ends.
 final class WalkthroughTests: XCTestCase {
     private var app: XCUIApplication!
@@ -302,7 +302,7 @@ final class WalkthroughTests: XCTestCase {
         sleep(1)
         shot("you")
         walkSettings()
-        walkRecallCourses()
+        walkCurricula()
 
         // Stats, from its row on You.
         scrollToTop()
@@ -765,26 +765,191 @@ final class WalkthroughTests: XCTestCase {
 
     // MARK: You
 
-    /// The courses daily recall draws from: one switch per course. Turns one off and back on, so all end as they were.
-    private func walkRecallCourses() {
-        let switches = app.switches.matching(NSPredicate(format: "identifier BEGINSWITH 'recall-course-'"))
-        XCTAssertTrue(scrollTo(switches.firstMatch, tries: 8), "You has no courses in daily recall")
-        XCTAssertTrue(app.staticTexts["Courses in daily recall"].exists)
-        XCTAssertGreaterThanOrEqual(switches.count, 2, "Not every demo course has a switch")
-        let kubernetes = app.switches["recall-course-demo-kubernetes"]
-        let one = kubernetes.exists ? kubernetes : switches.firstMatch
-        scrollTo(one)
+    /// Any element with this identifier. A checkbox row's kind is up to SwiftUI, so it isn't looked up as a button.
+    private func element(_ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    private func value(_ element: XCUIElement) -> String? { element.value as? String }
+
+    /// Taps a control on a scrolling screen, once it is in reach.
+    private func press(_ element: XCUIElement, _ what: String) {
+        XCTAssertTrue(element.waitForExistence(timeout: 20), "\(what) is missing")
+        XCTAssertTrue(scrollTo(element), "\(what) can't be reached")
+        element.tap()
+    }
+
+    /// Curricula, from You: make one from the tree and use it for daily recall, see it on Today, recall it, carry on with
+    /// that recall, edit it and delete it. Daily recall ends up drawing from what it did before.
+    private func walkCurricula() {
+        let source = app.staticTexts["recall-source-label"]
+        XCTAssertTrue(scrollTo(app.buttons["change-source"], tries: 8), "You doesn't say what daily recall draws from")
+        shot("you-recall-source")
+        let before = source.label
+        app.buttons["change-source"].tap()
+        XCTAssertTrue(element("daily-all").waitForExistence(timeout: 30), "Curricula did not open")
+        XCTAssertTrue(app.buttons["tab-you"].isSelected, "Curricula did not open on top of You")
         sleep(1)
-        shot("you-recall-courses")
-        let before = one.value as? String
-        XCTAssertNotNil(before)
-        // The switch is at the row's right end. Tapping the middle of the row would land on the title.
-        one.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
-        XCTAssertTrue(waitUntil { (one.value as? String) != before }, "The course did not switch")
+        shot("curricula")
+        let dailyKeys = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'daily-' AND selected == true"))
+        XCTAssertEqual(dailyKeys.count, 1, "Daily recall doesn't draw from one choice")
+        let original = dailyKeys.firstMatch.identifier
+        let known = Set(editKeys())
+
+        // The tree: a topic's box ticks all of its courses, and a course can be unticked on its own.
+        let topics = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'topic-'"))
+        let courses = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'pick-' AND identifier != 'pick-courses'"))
+        XCTAssertTrue(topics.firstMatch.waitForExistence(timeout: 10), "The picker has no topics")
+        let kubernetes = element("pick-demo-kubernetes")
+        let first = kubernetes.exists ? kubernetes : courses.firstMatch
+        XCTAssertFalse(app.buttons["save-curriculum"].isEnabled, "An empty pick can be saved")
+        for index in 0..<topics.count {
+            let topic = topics.element(boundBy: index)
+            press(topic, "A topic")
+            XCTAssertTrue(waitUntil { self.value(topic) == "Ticked" }, "A topic did not tick")
+        }
+        for index in 0..<courses.count { XCTAssertEqual(value(courses.element(boundBy: index)), "Ticked", "A topic left a course out") }
+        // Unticking a course changes its topic's box. The demo topics have one course each, so the box is cleared here.
+        // A topic with several courses, whose box would be mixed, is covered by CurriculaModelTests.
+        press(first, "A course")
+        XCTAssertTrue(waitUntil { self.value(first) == "Not ticked" })
+        let states = (0..<topics.count).map { value(topics.element(boundBy: $0)) }
+        XCTAssertEqual(states.filter { $0 != "Ticked" }.count, 1, "Unticking a course did not change its topic's box")
+        shot("curricula-picker-unticked")
+        // Then only that course is left: the topics are cleared, and it is ticked on its own.
+        for index in 0..<topics.count {
+            let topic = topics.element(boundBy: index)
+            for _ in 0..<2 where value(topic) != "Not ticked" {
+                let old = value(topic)
+                press(topic, "A topic")
+                XCTAssertTrue(waitUntil { self.value(topic) != old }, "A topic did not change")
+            }
+        }
+        press(first, "A course")
+        XCTAssertTrue(waitUntil { self.value(first) == "Ticked" })
+
+        // The unsaved pick is still there after another tab, and after the list is read again.
+        app.buttons["tab-city"].tap()
+        XCTAssertTrue(app.buttons["build-course"].waitForExistence(timeout: 30))
+        app.buttons["tab-you"].tap()
+        press(app.buttons["change-source"], "Change")
+        XCTAssertTrue(first.waitForExistence(timeout: 30))
+        XCTAssertEqual(value(first), "Ticked", "The pick was lost with a change of tab")
+
+        // Name it, use it for daily recall, and save.
+        // It shows in a store screenshot. The run knows its own curriculum by id, never by this name.
+        let name = "Platform interview"
+        press(app.textFields["curriculum-name"], "The name")
+        app.textFields["curriculum-name"].typeText(name + "\n")
+        press(element("use-for-daily"), "Use for daily recall")
+        XCTAssertTrue(waitUntil { self.value(self.element("use-for-daily")) == "Ticked" })
+        scrollTo(app.buttons["save-curriculum"])
+        shot("curricula-picker-filled")
+        press(app.buttons["save-curriculum"], "Save")
+        XCTAssertTrue(waitUntil { Set(self.editKeys()).subtracting(known).count == 1 }, "Saving did not add one curriculum")
+        guard let id = Set(editKeys()).subtracting(known).first?.dropFirst("edit-".count) else { return }
+        XCTAssertTrue(waitUntil { self.app.buttons["daily-\(id)"].isSelected }, "The new curriculum isn't what daily recall draws from")
+        XCTAssertEqual(value(first), "Not ticked", "The picker did not start over after saving")
         sleep(1)
-        shot(before == "1" ? "you-recall-course-off" : "you-recall-course-on")
-        one.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
-        XCTAssertTrue(waitUntil { (one.value as? String) == before }, "The course did not switch back")
+        shot("curricula-saved")
+        shot("store-curricula")
+
+        // Today says so, and its card opens the curricula.
+        app.buttons["tab-today"].tap()
+        let card = app.buttons["recall-source"]
+        XCTAssertTrue(card.waitForExistence(timeout: 30), "Today doesn't say what it recalls from")
+        XCTAssertTrue(waitUntil { card.label.contains(name) }, "Today recalls from \(card.label)")
+        XCTAssertGreaterThanOrEqual(card.frame.height, 44)
+        sleep(1)
+        shot("today-curriculum")
+        card.tap()
+
+        // Recall it: one answer, then close, which comes back to the curricula.
+        press(app.buttons["recall-\(id)"], "Recall now")
+        XCTAssertTrue(app.buttons["recall-close"].waitForExistence(timeout: 30), "Recall now did not open a session")
+        XCTAssertFalse(app.buttons["tab-today"].exists, "The tab bar is showing during a recall session")
+        sleep(1)
+        shot("curriculum-recall-session")
+        var seen = Seen(right: true, wrong: true, short: true, picked: true, storeRight: true)
+        if answerRecall(0, &seen, from: "curriculum-recall") {
+            shot("curriculum-recall-verdict")
+            nextRecall()
+        }
+        if !app.staticTexts["recall-done"].waitForExistence(timeout: 2) {
+            app.buttons["recall-close"].tap()
+            // What is left waits in the list, and "Carry on" opens it again.
+            let carry = app.buttons["carry-on"]
+            XCTAssertTrue(carry.waitForExistence(timeout: 30), "The unfinished recall isn't in the list")
+            sleep(1)
+            shot("curricula-unfinished")
+            press(carry, "Carry on")
+            XCTAssertTrue(app.buttons["recall-close"].waitForExistence(timeout: 30), "Carry on did not open the session")
+            XCTAssertNotEqual(app.staticTexts["recall-count"].label.prefix(2), "1 ", "Carry on started again from the first question")
+            answerRecallSet(&seen, from: 1)
+            sleep(1)
+            shot("curriculum-recall-done")
+        }
+        XCTAssertFalse(app.buttons["recall-finish"].exists, "A curriculum session offers Done")
+        press(app.buttons["back-to-curricula"], "Back to your curricula")
+        XCTAssertTrue(app.staticTexts["curricula-heading"].waitForExistence(timeout: 30))
+        XCTAssertFalse(app.buttons["carry-on"].exists, "A finished recall is still offered")
+
+        // Edit: another course and another name.
+        press(app.buttons["edit-\(id)"], "Edit")
+        XCTAssertTrue(waitUntil { self.app.staticTexts["curricula-heading"].label == name }, "The curriculum did not open")
+        sleep(1)
+        shot("curriculum-edit")
+        XCTAssertFalse(app.buttons["recall-picked"].exists)
+        for index in 0..<courses.count where value(courses.element(boundBy: index)) == "Not ticked" {
+            press(courses.element(boundBy: index), "A course")
+            break
+        }
+        press(app.textFields["curriculum-name"], "The name")
+        app.textFields["curriculum-name"].typeText(" two\n")
+        press(app.buttons["save-curriculum"], "Save")
+        let renamed = app.staticTexts["\(name) two"]
+        XCTAssertTrue(element("daily-all").waitForExistence(timeout: 30), "Saving did not go back to the list")
+        XCTAssertTrue(renamed.waitForExistence(timeout: 10), "The new name isn't in the list")
+        XCTAssertTrue(app.buttons["daily-\(id)"].isSelected, "Editing changed what daily recall draws from")
+
+        // "All your courses" is edited in the same picker. Going back gives the change up.
+        press(app.buttons["edit-all"], "Edit all your courses")
+        XCTAssertTrue(waitUntil { self.app.staticTexts["curricula-heading"].label == "All your courses" })
+        XCTAssertFalse(app.textFields["curriculum-name"].exists, "All your courses has a name to edit")
+        let was = value(first)
+        press(first, "A course")
+        XCTAssertTrue(waitUntil { self.value(first) != was })
+        scrollToTop()
+        shot("curricula-edit-all")
+        app.buttons["back"].tap()
+        press(app.buttons["edit-all"], "Edit all your courses")
+        XCTAssertTrue(first.waitForExistence(timeout: 20))
+        XCTAssertEqual(value(first), was, "Going back kept a change that wasn't saved")
+        app.buttons["back"].tap()
+
+        // Delete it, in two steps, and put the source back.
+        press(app.buttons["edit-\(id)"], "Edit")
+        let delete = app.buttons["delete-curriculum"]
+        press(delete, "Delete")
+        XCTAssertTrue(waitUntil { delete.label == "Delete this curriculum?" }, "Delete did not ask first")
+        shot("curriculum-delete")
+        delete.tap()
+        XCTAssertTrue(element("daily-all").waitForExistence(timeout: 30), "Deleting did not go back to the list")
+        XCTAssertTrue(waitUntil { !self.app.buttons["edit-\(id)"].exists }, "The curriculum is still in the list")
+        XCTAssertTrue(waitUntil { self.app.buttons["daily-all"].isSelected }, "Daily recall did not go back to all courses")
+        if original != "daily-all" {
+            press(app.buttons[original], "The first source")
+            XCTAssertTrue(waitUntil { self.app.buttons[original].isSelected }, "The first source did not come back")
+        }
+        scrollToTop()
+        while app.buttons["back"].exists { app.buttons["back"].tap(); sleep(1) }
+        app.buttons["tab-you"].tap()
+        XCTAssertTrue(source.waitForExistence(timeout: 20))
+        XCTAssertTrue(waitUntil { source.label == before }, "Daily recall drew from \(before), and now from \(source.label)")
+    }
+
+    private func editKeys() -> [String] {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'edit-'")).allElementsBoundByIndex.map(\.identifier)
     }
 
     /// Changes the daily goal and the short answers switch, then puts both back as they were.

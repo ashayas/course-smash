@@ -25,14 +25,14 @@
 
   <h2>What is stored</h2>
   <ul>
-    <li><strong>Your account.</strong> A username and a salted hash of your password. The password itself is never stored.</li>
+    <li><strong>Your account.</strong> A username and a salted hash of your password. The password itself is never stored. The one exception is the owner's built-in account, whose username and password are kept as encrypted secrets on the server.</li>
     <li><strong>Your courses.</strong> What you say you want to learn, the course outline and questions written for you, and the building you pick for each course.</li>
     <li><strong>Your answers.</strong> What you answer in a course or in recall, how each answer was graded, and the feedback you were given. Your stats are worked out from these, and so is when each idea comes back for recall.</li>
     <li><strong>Your days.</strong> For each day you use recall or answer questions, how many you answered, whether you finished or skipped that day's recall, and whether the day counts for your streak. Also the time your account was last active. The name of your device's time zone, such as Europe/Paris, is kept with your account so that a day starts and ends when yours does. It is not your location.</li>
     <li><strong>Your settings.</strong> Your daily goal, whether recall includes short answers, and what daily recall draws from.</li>
     <li><strong>Your curricula.</strong> The name you give each one, if any, and which of your courses are in it.</li>
   </ul>
-  <p>All of it lives in a Cloudflare D1 database that belongs to Course Smash.</p>
+  <p>Apart from that login, all of it lives in a Cloudflare D1 database that belongs to Course Smash. To find similar courses and questions, numbers worked out from your courses and their questions are also kept in a Cloudflare Vectorize index that belongs to Course Smash.</p>
 
   <h2>How it is used</h2>
   <p>Your learning goal and your answers are sent to AI models to write your questions, grade short answers and write feedback. The models run on Cloudflare Workers AI. They get the text of the goal, question and answer, and not your username or password.</p>
@@ -45,7 +45,7 @@
   </ul>
 
   <h2>Keeping and deleting</h2>
-  <p>Deleting a course in the app or on the website deletes its questions and your answers to them straight away, including your recall answers on it. It also leaves your curricula. Deleting a curriculum deletes it and its list of courses, and leaves the courses. Any recall you started from it is kept, even if you answered nothing, with the name it had then and the courses it covered, until you delete those courses. The count of days you studied stays, so your streak doesn't change. Your data is kept until you delete it or ask for your account to be removed. To have your account and everything in it deleted, ask through the <a href="/support">support page</a>.</p>
+  <p>Deleting a course in the app or on the website deletes its questions and your answers to them straight away, including your recall answers on it. It also leaves your curricula. Deleting a curriculum deletes it and its list of courses, and leaves the courses. Any recall you started from it is kept, even if you answered nothing, with the name it was last started under and the courses it covered, until you delete those courses. The count of days you studied stays, so your streak doesn't change. Your data is kept until you delete it or ask for your account to be removed. To have your account and everything in it deleted, ask through the <a href="/support">support page</a>.</p>
 
   <h2>Children</h2>
   <p>Course Smash is not aimed at children under 13, and accounts are not knowingly given to them.</p>

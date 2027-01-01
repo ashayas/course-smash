@@ -268,9 +268,11 @@ data class Recall(
     val moreAvailable: Boolean = false,
     val question: RecallQuestion? = null,
     val comingBack: List<ComingBack> = emptyList(),
-    /** "day" for Today's set, "course" for a "Recall this course" session. */
+    /** "day" for Today's set, "course" for a "Recall this course" session, "curriculum" for one over several courses. */
     val scope: String = "day",
-    /** The session's id when `scope` is "course". Sent back with /api/recall/more. */
+    /** What the set draws from. Null from an older Worker, and then the app doesn't offer curricula. */
+    val source: RecallSource? = null,
+    /** The session's id unless `scope` is "day". Sent back with /api/recall/more. */
     val session: String? = null,
     val courseId: String? = null,
     /** True when every course is turned off for daily recall. Then `status` is "empty". */
@@ -305,6 +307,8 @@ data class Today(
     val recall: Recall,
     @SerialName("continue") val next: ContinueCard? = null,
     val upNext: UpNext? = null,
+    /** A session started today that still has questions open. */
+    val unfinished: UnfinishedRecall? = null,
     /** Library courses to start with, only when the learner has no courses. */
     val picks: List<CatalogCourse> = emptyList(),
 ) {
@@ -335,10 +339,58 @@ data class Settings(
     val shortAnswers: Boolean,
     val timeZone: String,
     val goals: List<Int> = emptyList(),
+    /** What daily recall draws from. Null from an older Worker, which has no curricula. */
+    val recallSource: RecallSource? = null,
     /** The learner's courses, newest first, each with whether it feeds daily recall. Empty from an older Worker. */
     val recallCourses: List<RecallCourse> = emptyList(),
 ) {
     /** `detail` is shown as it is: "25 ideas to recall", "Nothing to recall yet". `course` draws the building. */
     @Serializable
     data class RecallCourse(val id: String, val title: String, val included: Boolean = true, val detail: String = "", val course: CourseSummary? = null)
+}
+
+/** What daily recall draws from. `id` is a curriculum's, or null for "All your courses". The Worker writes `label`. */
+@Serializable
+data class RecallSource(val id: String? = null, val label: String = "")
+
+/** A recall session to carry on with. `left` is "3 questions left". */
+@Serializable
+data class UnfinishedRecall(val session: String, val label: String, val left: String)
+
+/** The course to carry on with when nothing in a choice of courses has been passed yet. */
+@Serializable
+data class NextCourse(val id: String, val title: String)
+
+/** GET /api/curricula. Saving or deleting a curriculum answers with the same shape, and saving adds the `id` it was saved under. */
+@Serializable
+data class Curricula(
+    val source: RecallSource,
+    val all: Curriculum,
+    val unfinished: UnfinishedRecall? = null,
+    val curricula: List<Curriculum> = emptyList(),
+    /** The learner's courses under their topic or track, with the private ones last. */
+    val groups: List<Group> = emptyList(),
+    val id: String? = null,
+) {
+    @Serializable
+    data class Group(val title: String, val courses: List<Settings.RecallCourse>)
+}
+
+/** A set of the learner's courses. "All your courses" has the same shape, with no `id`. */
+@Serializable
+data class Curriculum(
+    val id: String? = null,
+    val name: String? = null,
+    /** The name, or one made from its courses. */
+    val label: String,
+    val courseIds: List<String> = emptyList(),
+    /** Whether daily recall draws from it. */
+    val daily: Boolean = false,
+    /** "3 courses" */
+    val courses: String = "",
+    val recall: Reach = Reach(),
+) {
+    /** Whether it can be recalled now: `label` says what there is, and otherwise `reason` says why not and `next` what to carry on with. */
+    @Serializable
+    data class Reach(val available: Boolean = false, val label: String = "", val reason: String? = null, val next: NextCourse? = null)
 }

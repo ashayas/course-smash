@@ -36,12 +36,14 @@ import app.coursesmash.android.art.art
 import app.coursesmash.android.ui.CardColumn
 import app.coursesmash.android.ui.ErrorText
 import app.coursesmash.android.ui.LinkButton
+import app.coursesmash.android.ui.LocalStill
 import app.coursesmash.android.ui.Pill
 import app.coursesmash.android.ui.PillButton
 import app.coursesmash.android.ui.T
 import app.coursesmash.android.ui.Theme
 import app.coursesmash.android.ui.TypeStyle
 import app.coursesmash.android.ui.plain
+import app.coursesmash.android.ui.reveal
 
 /** A recall session, over the whole screen: one question at a time, its verdict, then the finished screen. */
 @Composable
@@ -67,9 +69,10 @@ private fun ColumnScope.RecallQuestionScreen(model: AppModel, set: Recall, quest
     val recall = model.recall
     val focus = LocalFocusManager.current
     val list = rememberLazyListState()
+    val still = LocalStill.current
     LaunchedEffect(question.id, verdict != null) {
         // A new question starts at its top. A verdict comes into view under it: whole when it fits, from its title when it is long.
-        if (verdict == null) list.scrollToItem(0) else list.animateScrollToItem(1)
+        if (verdict == null) list.scrollToItem(0) else list.reveal(1, still)
     }
 
     Row(
@@ -113,14 +116,14 @@ private fun ColumnScope.RecallQuestionScreen(model: AppModel, set: Recall, quest
 }
 
 /**
- * The set is finished: the day's window lights up, and the course is one button away. A course session ends with
- * the way back to the course instead, and has no "Done" link.
+ * The set is finished: the day's window lights up, and the course is one button away. A session over a
+ * course or a curriculum ends with the way back to where it was started instead, and has no "Done" link.
  */
 @Composable
 private fun ColumnScope.RecallDone(model: AppModel, set: Recall, streak: Streak) {
     val recall = model.recall
-    val fromCourse = set.scope == "course"
-    val next = recall.today?.next?.takeIf { !fromCourse }
+    val ofDay = set.scope == "day"
+    val next = recall.today?.next?.takeIf { ofDay }
     // Answers don't come back with the course to continue, and recall can change which one that is, so ask again.
     LaunchedEffect(Unit) { recall.refresh() }
     Row(Modifier.fillMaxWidth().padding(horizontal = Theme.Gutter).padding(top = 24.dp, bottom = 6.dp)) { Pips(set.marks, current = null) }
@@ -162,13 +165,14 @@ private fun ColumnScope.RecallDone(model: AppModel, set: Recall, streak: Streak)
             SourceRow(model, model.city.building(next.course.art), plain(next.course.name), next.detail, onInk = true)
             PillButton("Continue your course", { recall.close(); model.open(Route.Course(next.course.id)) }, fullWidth = true, tag = "recall-continue")
         }
-        if (fromCourse) {
-            PillButton("Back to the course", { recall.close() }, fullWidth = true, tag = "recall-back-to-course")
+        when (set.scope) {
+            "course" -> PillButton("Back to the course", { recall.close() }, fullWidth = true, tag = "recall-back-to-course")
+            "curriculum" -> PillButton("Back to your curricula", { recall.close() }, fullWidth = true, tag = "recall-back-to-curricula")
         }
         if (set.moreAvailable) {
             PillButton(if (recall.busy) "Adding..." else "5 more questions", { recall.more() }, kind = Pill.Quiet, enabled = !recall.busy, fullWidth = true, tag = "recall-more")
         }
-        if (!fromCourse) LinkButton("Done", { recall.close() }, tag = "recall-finish")
+        if (ofDay) LinkButton("Done", { recall.close() }, tag = "recall-finish")
     }
 }
 

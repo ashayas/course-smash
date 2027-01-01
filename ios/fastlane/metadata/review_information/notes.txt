@@ -8,8 +8,9 @@ What to try:
 3. Open "Library", pick any course and tap "Start this course". Answer a few questions.
 4. On the course screen tap "Change building" to restyle the course's building.
 5. Open "You" to see the streak and change the daily goal, then tap "Stats" to see answers per day and scores.
-6. On "City", type what you want to learn and tap "Build my course". Planning takes up to a minute.
-7. "Log out" is at the bottom of "You".
+6. On "Today" or "You", tap "Change" to open "Curricula". Tick one or more courses and tap "Save", then "Use for daily" to make them what daily recall draws from. This needs at least one course.
+7. On "City", type what you want to learn and tap "Build my course". Planning takes up to a minute.
+8. "Log out" is at the bottom of "You".
 
 Short answers are graded by an AI model on the server. Multiple choice answers are graded by an answer key. Questions and feedback are written by AI models. A learner who thinks one is wrong can report it through https://coursesmash.app/support.
 

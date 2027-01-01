@@ -304,15 +304,19 @@ struct Recall: Decodable, Hashable {
     let moreAvailable: Bool
     let question: RecallQuestion?
     let comingBack: [ComingBack]
-    /// "day" for today's set, "course" for a "Recall this course" session. Nil from an older server, which only has the day.
+    /// "day" for today's set, "course" for a session on one course, "curriculum" for one over several.
+    /// Nil from an older server, which only has the day.
     let scope: String?
-    /// The session id when `scope` is "course". Sent with "5 more".
+    /// What it draws from. Nil from a server older than curricula, and then the app leaves them out.
+    let source: RecallSource?
+    /// The session id, unless `scope` is "day". Sent with "5 more".
     let session: String?
     let courseId: String?
     /// Every course is turned off for daily recall (today's set only).
     let off: Bool?
 
-    var isCourseSession: Bool { scope == "course" }
+    /// Today's own set, rather than a session's.
+    var isDay: Bool { scope == nil || scope == "day" }
 }
 
 /// A recall question. It never carries its answer key.
@@ -347,11 +351,13 @@ struct Today: Decodable {
     /// The course in progress, or nil.
     let resume: Continue?
     let upNext: UpNext?
+    /// A recall session started today and not finished. Nil when there is none, and from a server older than curricula.
+    let unfinished: UnfinishedRecall?
     /// Library courses to start with, only when the learner has no courses.
     let picks: [CatalogCourse]
 
     private enum CodingKeys: String, CodingKey {
-        case streak, recall, resume = "continue", upNext, picks
+        case streak, recall, resume = "continue", upNext, unfinished, picks
     }
 }
 
@@ -379,13 +385,95 @@ struct LearnerSettings: Decodable, Hashable {
     let goals: [Int]
     /// The courses daily recall can draw from, newest first. Nil from a server older than the setting.
     let recallCourses: [RecallCourse]?
+    /// What daily recall draws from. Nil from a server older than curricula.
+    let recallSource: RecallSource?
+}
 
-    struct RecallCourse: Decodable, Hashable, Identifiable {
-        let id: String
+/// One of the learner's courses, as daily recall sees it.
+struct RecallCourse: Decodable, Hashable, Identifiable {
+    let id: String
+    let title: String
+    /// Whether it is in "All your courses".
+    let included: Bool
+    /// "25 ideas to recall", shown as it is.
+    let detail: String
+    let course: CourseSummary?
+}
+
+/// What daily recall draws from. `id` is a curriculum's, or nil for "All your courses".
+struct RecallSource: Decodable, Hashable {
+    let id: String?
+    let label: String
+}
+
+/// A recall session started today with questions still open.
+struct UnfinishedRecall: Decodable, Hashable {
+    let session: String
+    let label: String
+    /// "7 questions left"
+    let left: String
+}
+
+struct NextCourse: Decodable, Hashable {
+    let id: String
+    let title: String
+}
+
+/// GET /api/curricula. Saving and deleting a curriculum return it too.
+struct CurriculaList: Decodable, Hashable {
+    /// "All your courses", or one saved curriculum.
+    struct Entry: Decodable, Hashable {
+        struct Reach: Decodable, Hashable {
+            let available: Bool
+            /// "15 ideas from 3 passed modules · 15 due"
+            let label: String?
+            /// Why recall can't start.
+            let reason: String?
+            let next: NextCourse?
+        }
+
+        let id: String?
+        let name: String?
+        let label: String
+        let courseIds: [String]
+        /// Daily recall draws from this one.
+        let daily: Bool
+        /// "3 courses"
+        let courses: String
+        let recall: Reach
+
+        /// The name this entry goes by in routes and test identifiers.
+        var key: String { id ?? CurriculaList.allKey }
+    }
+
+    /// The learner's courses under a topic, a library track or "Courses you made".
+    struct Group: Decodable, Hashable {
         let title: String
-        let included: Bool
-        /// "25 ideas to recall", shown as it is.
-        let detail: String
-        let course: CourseSummary?
+        let courses: [RecallCourse]
+    }
+
+    static let allKey = "all"
+
+    let source: RecallSource
+    let unfinished: UnfinishedRecall?
+    let all: Entry
+    let curricula: [Entry]
+    let groups: [Group]
+
+    var entries: [Entry] { [all] + curricula }
+    var everyCourse: [RecallCourse] { groups.flatMap(\.courses) }
+    func entry(_ key: String) -> Entry? { entries.first { $0.key == key } }
+}
+
+/// The part of a saved curriculum's response that says which one it is. The list comes with it.
+struct SavedCurriculum: Decodable {
+    let id: String
+    let list: CurriculaList
+
+    private enum CodingKeys: String, CodingKey { case id }
+
+    init(from decoder: Decoder) throws {
+        id = try decoder.container(keyedBy: CodingKeys.self).decode(String.self, forKey: .id)
+        list = try CurriculaList(from: decoder)
     }
 }

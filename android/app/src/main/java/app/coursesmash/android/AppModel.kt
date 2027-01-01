@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.coursesmash.android.art.CityEngine
+import app.coursesmash.android.screens.CurriculaModel
 import app.coursesmash.android.screens.RecallModel
 
 /** The four tabs in the bar at the bottom. The app opens on Today. */
@@ -18,6 +19,12 @@ sealed interface Route {
     data class Course(val id: String) : Route
     data class LibraryCourse(val id: String) : Route
     data object Stats : Route
+
+    /** The curricula, and the picker that makes a new one. */
+    data object Curricula : Route
+
+    /** Changing one curriculum, or "All your courses" when `id` is CurriculaModel.ALL. */
+    data class EditCurriculum(val id: String) : Route
 }
 
 class AppModel(application: Application) : AndroidViewModel(application) {
@@ -28,6 +35,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** Daily recall and the streak, kept here so Today shows at once when the learner comes back to it. */
     val recall = RecallModel(api, viewModelScope)
 
+    /** The curricula and the picks not saved yet, kept here so they outlive the screen. */
+    val curricula = CurriculaModel(api, viewModelScope, recall)
+
     var tab by mutableStateOf(Tab.Today)
         private set
     val path = mutableStateListOf<Route>()
@@ -35,9 +45,6 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** The track the library opens on, as `#/library?track=` does on the web. */
     var libraryTrack by mutableStateOf("")
         private set
-
-    /** Set when Today's "Choose courses" opens You, so You scrolls to the courses in daily recall. You clears it. */
-    var showRecallCourses by mutableStateOf(false)
 
     private var config: AppConfig? = null
     private var catalog: Catalog? = null
@@ -47,25 +54,40 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         api.onUnauthorized = { signOut() }
     }
 
+    /** The learner is going to another screen. A session still opening here must not follow them, and a saved pick is done with. */
+    private fun leaving() {
+        recall.abandonStart()
+        if (path.lastOrNull() == Route.Curricula) curricula.leavePicker()
+    }
+
     fun show(tab: Tab, track: String = "") {
+        leaving()
         libraryTrack = track
         path.clear()
         this.tab = tab
     }
 
-    /** You, scrolled to the card that chooses which courses feed daily recall. */
-    fun chooseRecallCourses() {
-        show(Tab.You)
-        showRecallCourses = true
-    }
-
     fun open(route: Route) {
+        leaving()
         path.add(route)
     }
 
     fun back() {
-        if (path.isNotEmpty()) path.removeAt(path.lastIndex)
+        leaving()
+        // Leaving the editor by going back drops what wasn't saved. Changing tab keeps it.
+        (path.removeLastOrNull() as? Route.EditCurriculum)?.let { curricula.forget(it.id) }
     }
+
+    /**
+     * Back from this screen, unless the learner has already left it. Every visit has its own `Route`, so a save that
+     * is answered late doesn't close a later visit to the same screen: that one is equal, but not the same.
+     */
+    fun leave(route: Route) {
+        if (path.lastOrNull() === route) back()
+    }
+
+    /** Carries on with the session Today shows. It belongs to the curricula, so that is where closing it goes. */
+    fun carryOn(session: String) = recall.resume(session) { if (path.lastOrNull() != Route.Curricula) path.add(Route.Curricula) }
 
     fun signOut() {
         session.signOut()
@@ -73,6 +95,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         tab = Tab.Today
         catalog = null
         recall.reset()
+        curricula.reset()
     }
 
     /** Starter ideas and the building picker's choices. Fetched once. */

@@ -1,5 +1,7 @@
-Choose what daily recall asks about. In You, turn each of your courses on or off for daily recall. Every course starts on.
+Curricula. Pick any of your courses, save them together with a name if you like, and recall them as one. Tick a whole topic at once, or course by course.
 
-Recall any course on its own. Open a course you have studied, in your city or the library, and tap Recall for a few questions on the modules you have passed. They count toward your streak and come back on the same schedule as daily recall.
+Choose what daily recall draws from: all your courses, or one curriculum. Today says which it is, and Change takes you to the list. A recall you started and didn't finish waits there too.
+
+The switches for each course in You have moved: open Curricula and tap Edit on "All your courses".
 
 Math reads like math. Formulas in questions, options and explanations are now typeset, and a long one wraps to fit your phone.

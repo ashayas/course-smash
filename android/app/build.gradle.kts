@@ -23,8 +23,8 @@ android {
         minSdk = 26
         targetSdk = 36
         // Raise versionCode for every upload to Google Play, and versionName for every release.
-        versionCode = 6
-        versionName = "1.3.0"
+        versionCode = 7
+        versionName = "1.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", "\"https://coursesmash.app\"")
     }
@@ -63,6 +63,10 @@ android {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
 
+    testOptions {
+        unitTests.isReturnDefaultValues = true // android.util.Log, on this computer
+    }
+
     // The city art and the formula renderer are the web app's own files, copied in at build time.
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/webAssets"))
 }
@@ -87,6 +91,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
 
     androidTestImplementation(platform("androidx.compose:compose-bom:2025.06.00"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")

@@ -1,0 +1,1 @@
+Recall a curriculum: a set of your courses that you pick from a tree and can name. Daily recall draws from all your courses or from one curriculum, and Today shows which, with a link to change it. You can also recall a curriculum, or any courses you tick, on the spot, and carry on later with a recall you left part-way.

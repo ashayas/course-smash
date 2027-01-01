@@ -64,6 +64,7 @@ struct RecallQuestionView: View {
 struct RecallSessionView: View {
     @Environment(AppModel.self) private var app
     @FocusState private var answerFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let model = app.today
@@ -81,6 +82,11 @@ struct RecallSessionView: View {
         .background(Theme.ink)
     }
 
+    private func closeLabel(_ model: TodayModel) -> String {
+        guard model.inSideSession else { return "Close recall" }
+        return model.origin == .course ? "Close recall and go back to the course" : "Close recall and go back to your curricula"
+    }
+
     private func session(_ question: RecallQuestion, _ recall: Recall, _ model: TodayModel) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
@@ -89,7 +95,7 @@ struct RecallSessionView: View {
                         .frame(width: 36, height: 36).background(Theme.surface, in: Circle())
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
-                .accessibilityLabel(model.inCourseSession ? "Close recall and go back to the course" : "Close recall")
+                .accessibilityLabel(closeLabel(model))
                 .accessibilityIdentifier("recall-close")
                 RecallPips(marks: recall.marks, current: question.number - 1)
                 Text("\(question.number) of \(recall.total)").type(.sub).foregroundStyle(Theme.muted).fixedSize()
@@ -108,7 +114,7 @@ struct RecallSessionView: View {
                             VerdictBlock(result: answer.result, isChoice: question.options != nil, schedule: answer.schedule?.label)
                                 .id("verdict")
                         }
-                        if let error = model.error { ErrorText(message: error).accessibilityIdentifier("answer-error") }
+                        if let error = model.error { ErrorText(message: error).accessibilityIdentifier("answer-error").id("answer-error") }
                     }
                     .padding(.horizontal, Theme.gutter + 4)
                     .padding(.top, 10)
@@ -118,7 +124,13 @@ struct RecallSessionView: View {
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: model.stage) { _, stage in
                     // A new question starts at its top, and a verdict comes into view.
-                    if stage == .result { withAnimation { scroll.scrollTo("verdict", anchor: .bottom) } }
+                    if stage == .result { withAnimation(reduceMotion ? nil : .default) { scroll.scrollTo("verdict", anchor: .bottom) } }
+                }
+                .onChange(of: model.error) { _, error in
+                    // Under a long question it would land below the fold, and it can say to skip.
+                    guard let error else { return }
+                    withAnimation(reduceMotion ? nil : .default) { scroll.scrollTo("answer-error", anchor: .bottom) }
+                    UIAccessibility.post(notification: .announcement, argument: error)
                 }
                 .onChange(of: question.id) { _, id in scroll.scrollTo(id, anchor: .top) }
             }
@@ -190,11 +202,11 @@ private struct RecallDoneView: View {
                     if let error = model.error { ErrorText(message: error) }
 
                     VStack(spacing: 10) {
-                        if model.inCourseSession {
-                            // A course session goes back to where it was started from, the course or its library page.
-                            Button("Back to the course") { model.close() }
+                        if model.inSideSession {
+                            // It goes back to where it was started from: the course, its library page or the curricula.
+                            Button(model.origin == .course ? "Back to the course" : "Back to your curricula") { model.close() }
                                 .buttonStyle(PillButtonStyle(fullWidth: true))
-                                .accessibilityIdentifier("back-to-course")
+                                .accessibilityIdentifier(model.origin == .course ? "back-to-course" : "back-to-curricula")
                         } else if let resume = model.today?.resume {
                             SourceRow(subject: resume.course.art, title: resume.course.name, detail: resume.detail, onInk: true)
                                 .padding(.bottom, 2)
@@ -212,7 +224,7 @@ private struct RecallDoneView: View {
                                 .disabled(model.working)
                                 .accessibilityIdentifier("more-questions")
                         }
-                        if !model.inCourseSession {
+                        if !model.inSideSession {
                             Button("Done") { model.close() }
                                 .buttonStyle(LinkButtonStyle())
                                 .accessibilityIdentifier("recall-finish")

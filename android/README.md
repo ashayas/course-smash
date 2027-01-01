@@ -5,7 +5,7 @@ The native Android app. It is a Kotlin and Jetpack Compose port of the web app i
 | | |
 |---|---|
 | Application ID | `app.coursesmash.android` |
-| Version | `1.3.0`, version code `6` (`versionName` and `versionCode` in `app/build.gradle.kts`) |
+| Version | `1.4.0`, version code `7` (`versionName` and `versionCode` in `app/build.gradle.kts`) |
 | Runs on | Phones, Android 8.0 (API 26) or later, portrait. Targets API 36. |
 | Server | `https://coursesmash.app` (`API_BASE_URL` in `app/build.gradle.kts`) |
 | Libraries | Jetpack Compose (UI and Foundation), Activity Compose, kotlinx.serialization and coroutines. No Material library and no third-party SDKs. |
@@ -42,12 +42,15 @@ Sources are under `app/src/main/java/app/coursesmash/android`.
 | `Api.kt`, `Models.kt` | `ApiClient` and the response types for `/api/`. Every request sends the phone's time zone in `X-Time-Zone`, which is how the Worker knows where a day starts. |
 | `art/` | `CityEngine` runs the web app's `public/city.js`; `Svg.kt` and `SvgView.kt` draw what it returns |
 | `ui/` | The design kit from `DESIGN.md` (colours, type, buttons, cards), formulas and question diagrams |
-| `screens/` | Login, the shell with its tab bar, Today and the recall session, the city, library, course and questions, building picker, You, stats |
-| `app/src/androidTest` | A walkthrough of every flow, which also takes the screenshots |
+| `screens/` | Login, the shell with its tab bar, Today and the recall session, the curricula, the city, library, course and questions, building picker, You, stats |
+| `app/src/test` | Unit tests of the recall and curricula models, with slow, late and lost answers from the Worker: `./gradlew :app:testDebugUnitTest` |
+| `app/src/androidTest` | A walkthrough of every flow, which also takes the screenshots, and `CurriculaRetryTest`: "Try again" and a late save on the curricula screens, against a slow server inside the test |
 
 **Tabs and back.** The tab bar is drawn by the app (`screens/Shell.kt`): Today, City, Library and You, and the app opens on Today. A course, a library course page or Stats opens on top of the tab it came from, with a back control, and the bar stays. A recall session covers the whole screen and hides the bar. System back leaves a session or a pushed screen first, then goes to Today, and from Today it leaves the app.
 
 **Today and recall** are in `screens/RecallModel.kt`, which `AppModel` keeps for the whole sign-in, so Today shows what it last knew at once and then asks `GET /api/today` again. The Worker writes the lines of copy under the headings (`recall.lead`, `question.detail`, `streak.label` and the others), and the app shows them as they arrive.
+
+**Curricula** are in `screens/CurriculaModel.kt` and `screens/CurriculaScreen.kt`, opened from Today's "Recalling from" row and from You. `CurriculaModel` also lives for the whole sign-in, and holds the picks that aren't saved yet, so they outlive a reload, a change of tab and the activity being made again. Each pick remembers what the Worker had, so a save sends only what changed, and a reload never undoes what the learner is doing. A session over a curriculum uses the same recall session screen. A Worker without `/api/curricula` sends no `recall.source`, and then the app hides curricula and You keeps a switch per course.
 
 **The city art is shared with the web app.** A Gradle task copies `public/city.js` into the app's assets at build time. The app runs it in a web view that is never shown and can load nothing else, and draws the SVG it returns natively on a Compose canvas, with the same looping motion as `public/styles.css`. A new building on the web shows up in the app on the next build. If `city.js` starts using an SVG element, attribute or animation class that `art/Svg.kt` does not read, add it there.
 
@@ -146,13 +149,13 @@ Category (Education), contact details, the content rating and the privacy policy
 
 ## Screenshots and the walkthrough test
 
-`WalkthroughTest` logs in, walks every flow against a real Worker and saves a screenshot of each screen. It answers today's recall questions when the account has any, and passes without them. It starts one library course and one planned course, and deletes both before it ends. It changes the daily goal and the short answers setting, and puts both back.
+`WalkthroughTest` logs in, walks every flow against a real Worker and saves a screenshot of each screen. It answers today's recall questions when the account has any, and passes without them. It starts one library course and one planned course, and deletes both before it ends. It changes the daily goal, the short answers setting and what daily recall draws from, and puts them back. It makes a curriculum, recalls it, edits it and deletes it.
 
 ```sh
 CS_USER=<username> CS_PW=<password> android/scripts/walkthrough.sh android/build/walkthrough
 ```
 
-It needs a running emulator or a connected device. Set `CS_BASE_URL=http://10.0.2.2:8787` to use a local server. The login is passed to the test only, and nothing writes it to disk. The script quotes its settings for the device's shell, so `CS_LIBRARY_COURSE` can be a title with spaces in it.
+It needs a running emulator or a connected device. With more than one, set `ANDROID_SERIAL` (such as `emulator-5554`) to choose. Set `CS_BASE_URL=http://10.0.2.2:8787` to use a local server. The login is passed to the test only, and nothing writes it to disk. The script quotes its settings for the device's shell, so `CS_LIBRARY_COURSE` can be a title with spaces in it.
 
 **The store screenshots** are made from a demo run, not from a real account, so they show a believable score and no real username:
 
