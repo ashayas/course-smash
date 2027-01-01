@@ -96,18 +96,31 @@ class CurriculaModel(private val api: ApiClient, private val scope: CoroutineSco
         retrying = true
         retry = scope.launch {
             try {
-                load()
+                read()
             } finally {
                 if (isActive) retrying = false
             }
         }
     }
 
+    /** Ends a "Try again" on its way. Without this, one that hangs would keep the button from working until it is over. */
+    private fun dropRetry() {
+        retry?.cancel()
+        retry = null
+        retrying = false
+    }
+
     /**
      * Reads the list again. When that fails, `loadError` says so and the list stays as it was. An error about a list
-     * on screen stays until a newer list has arrived, so an old one never looks current.
+     * on screen stays until a newer list has arrived, so an old one never looks current. This is newer than a "Try
+     * again" on its way, and takes its place.
      */
     suspend fun load() {
+        dropRetry()
+        read()
+    }
+
+    private suspend fun read() {
         val mine = ++changes
         if (data == null) loadError = null
         try {
@@ -241,9 +254,7 @@ class CurriculaModel(private val api: ApiClient, private val scope: CoroutineSco
     fun reset() {
         job?.cancel()
         job = null
-        retry?.cancel()
-        retry = null
-        retrying = false
+        dropRetry()
         changes += 1
         drafts.clear()
         data = null
@@ -339,7 +350,8 @@ class CurriculaModel(private val api: ApiClient, private val scope: CoroutineSco
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                fail(place, error)
+                // A session that has run out signs out before the error gets here, and the next login mustn't hear it.
+                if (isActive) fail(place, error)
             } finally {
                 if (isActive) saving = false
             }

@@ -747,8 +747,11 @@ class WalkthroughTest {
         Thread.sleep(2000) // Today shows what it last knew, then catches up
         if (!exists("recall-source")) return
         val before = text("recall-source-label")
-        val name = "Walkthrough ${System.currentTimeMillis() % 100_000}"
         openCurricula()
+        // It shows in a store picture. This test finds its curriculum by name when it deletes it, so if the learner
+        // already has one called that, this one gets a name of its own.
+        val taken = rule.onAllNodes(hasContentDescription("Edit Platform interview", substring = true)).fetchSemanticsNodes().isNotEmpty()
+        val name = if (taken) "Walkthrough ${System.currentTimeMillis() % 100_000}" else "Platform interview"
         Thread.sleep(1500)
         shot("curricula")
 
@@ -801,6 +804,7 @@ class WalkthroughTest {
         Thread.sleep(800)
         toTop("curricula-title")
         shot("curricula-saved")
+        storeShot("store-curricula")
 
         // Today draws from it.
         press("tab-today")

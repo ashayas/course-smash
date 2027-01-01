@@ -494,6 +494,76 @@ class CurriculaTest {
     }
 
     @Test
+    fun `a newer read that fails gives a hung try's button back`() = runTest {
+        val model = model()
+        answer(load(model), curriculaJson(curriculumJson("1", "Old", "a")))
+        loseConnection(load(model))
+        model.retry()
+        runCurrent()
+        val hung = worker.take("GET", "/api/curricula")
+        // The learner leaves and comes back, and the screen's own read fails at once.
+        loseConnection(load(model))
+        assertFalse(model.retrying)
+        assertNotNull(model.loadError)
+        model.retry()
+        runCurrent()
+        val again = worker.take("GET", "/api/curricula")
+        // The hung one ends at last. It neither frees the button nor brings its list.
+        answer(hung, curriculaJson(curriculumJson("1", "Older", "a")))
+        assertTrue(model.retrying)
+        assertEquals("Old", model.data?.curricula?.single()?.name)
+        answer(again, curriculaJson(curriculumJson("1", "New", "a")))
+        assertEquals("New", model.data?.curricula?.single()?.name)
+        assertFalse(model.retrying)
+        assertNull(model.loadError)
+    }
+
+    @Test
+    fun `with no list yet, trying again works after a hung try too`() = runTest {
+        val model = model()
+        loseConnection(load(model))
+        model.retry()
+        runCurrent()
+        worker.take("GET", "/api/curricula") // never answered
+        loseConnection(load(model))
+        assertNotNull(model.loadError)
+        model.retry()
+        runCurrent()
+        answer(worker.take("GET", "/api/curricula"), curriculaJson(curriculumJson("1", "New", "a")))
+        assertEquals("New", model.data?.curricula?.single()?.name)
+        assertFalse(model.retrying)
+    }
+
+    /** The session runs out during this change. The next login must find nothing of it. */
+    private fun TestScope.assertExpiryIsSilent(method: String, path: String, change: CurriculaModel.() -> Unit) {
+        val model = model()
+        worker.onUnauthorized = { recall.reset(); model.reset() }
+        answer(load(model), curriculaJson(curriculumJson("1", "Old", "a")))
+        model.change()
+        runCurrent()
+        answer(worker.take(method, path), """{"error":"Please log in."}""", 401)
+        assertNull("It would be read out after the next login", model.notice)
+        assertNull(model.failure)
+        assertFalse(model.saving)
+        assertNull(model.data)
+    }
+
+    @Test
+    fun `a session that runs out during a save says nothing later`() = runTest {
+        assertExpiryIsSilent("PUT", "/api/curricula/1") { change("1") { it.copy(name = "New") }; save("1") {} }
+    }
+
+    @Test
+    fun `a session that runs out during a delete says nothing later`() = runTest {
+        assertExpiryIsSilent("DELETE", "/api/curricula/1") { delete("1") {} }
+    }
+
+    @Test
+    fun `a session that runs out while picking a source says nothing later`() = runTest {
+        assertExpiryIsSilent("PUT", "/api/settings") { choose("1") }
+    }
+
+    @Test
     fun `signing out drops a try on its way`() = runTest {
         val model = model()
         answer(load(model), curriculaJson(curriculumJson("1", "Old", "a")))

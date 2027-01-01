@@ -17,7 +17,13 @@ class FakeWorker : ApiClient("http://worker.test") {
     val waiting = mutableListOf<Call>()
 
     override suspend fun request(method: String, path: String, query: Map<String, String>, body: String?, authorized: Boolean): Pair<Int, String> =
-        Call(method, path, body).also(waiting::add).answer.await()
+        Call(method, path, body).also(waiting::add).answer.await().also {
+            // As the real client does when the session has run out.
+            if (it.first == 401 && authorized) {
+                onUnauthorized()
+                throw ApiException("Please log in.", 401)
+            }
+        }
 
     /** Takes the oldest waiting request to this endpoint, for answering later. */
     fun take(method: String, path: String): Call {
